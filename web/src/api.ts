@@ -124,6 +124,9 @@ export interface DashboardPerson {
   /** Phase 2: same money rules, stocking gifts only (0 when hidden). Treat missing as 0. */
   stockingSpentCents?: number;
   stockingCommittedCents?: number;
+  /** Non-stocking share. Missing (older servers) = total minus stocking. */
+  giftsSpentCents?: number;
+  giftsCommittedCents?: number;
 }
 
 /** Who an attention row is for. Part C servers send recipientIds/isFamily; older ones a single recipientId. */

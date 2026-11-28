@@ -167,3 +167,46 @@ export function allocation(overallCents: number, budgets: number[]): Allocation 
   const unallocatedCents = overallCents - allocatedCents;
   return { allocatedCents, unallocatedCents, overCents: Math.max(0, -unallocatedCents) };
 }
+
+export interface BudgetBucket {
+  budgetCents: number;
+  spentCents: number;
+  committedCents: number;
+  /** budget − spent − committed; negative = over. */
+  remainingCents: number;
+  /** A budget is set and spent + committed exceeds it. */
+  over: boolean;
+}
+
+export interface BudgetFigures {
+  budgetCents: number;
+  stockingBudgetCents: number;
+  spentCents: number;
+  committedCents: number;
+  giftsSpentCents?: number;
+  giftsCommittedCents?: number;
+  stockingSpentCents?: number;
+  stockingCommittedCents?: number;
+}
+
+function bucket(budgetCents: number, spentCents: number, committedCents: number): BudgetBucket {
+  const remainingCents = budgetCents - spentCents - committedCents;
+  return { budgetCents, spentCents, committedCents, remainingCents, over: budgetCents > 0 && remainingCents < 0 };
+}
+
+/**
+ * The budget bucket rule (same as the server's personBudgetBuckets). With a stocking budget (> 0),
+ * the gift budget covers non-stocking gifts and the stocking budget covers stocking gifts. Without
+ * one, stocking gifts count toward the gift budget and there is no stocking bucket.
+ */
+export function budgetBuckets(p: BudgetFigures): { gifts: BudgetBucket; stocking: BudgetBucket | null; over: boolean } {
+  const ss = p.stockingSpentCents ?? 0;
+  const sc = p.stockingCommittedCents ?? 0;
+  if ((p.stockingBudgetCents ?? 0) > 0) {
+    const gifts = bucket(p.budgetCents, p.giftsSpentCents ?? p.spentCents - ss, p.giftsCommittedCents ?? p.committedCents - sc);
+    const stocking = bucket(p.stockingBudgetCents, ss, sc);
+    return { gifts, stocking, over: gifts.over || stocking.over };
+  }
+  const gifts = bucket(p.budgetCents, p.spentCents, p.committedCents);
+  return { gifts, stocking: null, over: gifts.over };
+}

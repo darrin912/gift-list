@@ -267,8 +267,8 @@ describe("dashboard additions and giver-only people", () => {
     expect((await call(`/gifts/${g.id}`, { method: "PATCH", cookie: dad.cookie, body: { recipientIds: [santa.id] } })).status).toBe(400);
 
     const dm = (await call(`/dashboard?seasonId=${season.id}`, { cookie: mom.cookie })).body;
-    // Allocation includes the viewer's own budget; excludes archived and giver-only people.
-    expect(dm.totals).toMatchObject({ budgetCents: 100000, allocatedCents: 115000, unallocatedCents: -15000 });
+    // Allocation includes the viewer's own budget and stocking budgets; excludes archived and giver-only people.
+    expect(dm.totals).toMatchObject({ budgetCents: 100000, allocatedCents: 120000, unallocatedCents: -20000 });
     const kidCard = dm.people.find((p: any) => p.personId === kid.id);
     expect(kidCard).toMatchObject({ stockingSpentCents: 300, stockingCommittedCents: 700, stockingCount: 2, spentCents: 20300, committedCents: 700 });
     expect(dm.people.find((p: any) => p.personId === mom.personId)).toMatchObject({ hidden: true, stockingSpentCents: 0, stockingCommittedCents: 0 });

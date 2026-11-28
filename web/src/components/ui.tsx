@@ -242,7 +242,7 @@ export function AllocationLine({ allocated, unallocated, overall, className = "m
       <p role="alert" className={`${className} rounded-xl bg-berry-soft px-3 py-2 text-[14px] font-semibold text-berry`}>
         Over-allocated by {formatCents(-left, { round: true })}
         <span className="tnum block text-[13px] font-medium">
-          Person budgets add up to {formatCents(allocated, { round: true })} of {formatCents(overall, { round: true })}
+          Gift, stocking and family budgets add up to {formatCents(allocated, { round: true })} of {formatCents(overall, { round: true })}
         </span>
       </p>
     );

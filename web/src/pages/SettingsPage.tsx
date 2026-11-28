@@ -250,7 +250,7 @@ function Budgets() {
   const { season } = useSeason();
   const people = usePeople();
   const budgets = useBudgets(season?.id);
-  // Live drafts of the gift budget inputs, so the allocation summary updates while typing.
+  // Live drafts of the gift and stocking budget inputs, so the allocation summary updates while typing.
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const onDraft = useCallback((key: string, cents: number) => setDrafts((d) => (d[key] === cents ? d : { ...d, [key]: cents })), []);
   if (!season) return null;
@@ -258,6 +258,8 @@ function Budgets() {
   const familyKey = `${season.id}-family`;
   const alloc = allocation(season.overallBudgetCents, [
     ...list.map((p) => drafts[`${season.id}-${p.id}`] ?? budgets.data?.find((b) => b.personId === p.id)?.budgetCents ?? 0),
+    // Stocking budgets are allocated from the pot too.
+    ...list.map((p) => drafts[`${season.id}-${p.id}-stocking`] ?? budgets.data?.find((b) => b.personId === p.id)?.stockingBudgetCents ?? 0),
     drafts[familyKey] ?? season.familyBudgetCents ?? 0,
   ]);
   return (
@@ -309,6 +311,10 @@ function BudgetRow({
     if (!Number.isNaN(c)) onDraft(draftKey, c ?? 0);
   }, [b, draftKey, onDraft]);
   const [s, setS] = useState(centsToInput(stocking || null));
+  useEffect(() => {
+    const c = parseDollars(s);
+    if (!Number.isNaN(c)) onDraft(`${draftKey}-stocking`, c ?? 0);
+  }, [s, draftKey, onDraft]);
   const save = useMutation({
     mutationFn: (v: { budgetCents: number; stockingBudgetCents: number }) => api.seasons.setBudget(seasonId, person.id, v),
     onSuccess: () => {

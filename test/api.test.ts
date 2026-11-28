@@ -149,7 +149,7 @@ describe("gifts, dashboard and the surprise rule", () => {
     expect(dm.season.id).toBe(season.id);
     const spent = 8500 + 500; // Bike (actual) + Socks (est)
     const committed = 4000;
-    expect(dm.totals).toEqual({ budgetCents: 100000, spentCents: spent, committedCents: committed, remainingCents: 100000 - spent - committed, giftCount: 3, allocatedCents: 50000, unallocatedCents: 50000 });
+    expect(dm.totals).toEqual({ budgetCents: 100000, spentCents: spent, committedCents: committed, remainingCents: 100000 - spent - committed, giftCount: 3, allocatedCents: 55000, unallocatedCents: 45000 });
     const momCard = dm.people.find((p: any) => p.personId === mom.personId);
     expect(momCard).toMatchObject({ hidden: true, budgetCents: 0, stockingBudgetCents: 0, spentCents: 0, committedCents: 0, giftCount: 0, stockingCount: 0 });
     expect(Object.values(momCard.countsByStatus).every((n) => n === 0)).toBe(true);

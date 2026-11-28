@@ -65,6 +65,7 @@ Gift = {
   season,
   totals: { budgetCents, spentCents, committedCents, remainingCents, giftCount },
   people: [{ personId, hidden, budgetCents, stockingBudgetCents, spentCents, committedCents,
+             giftsSpentCents, giftsCommittedCents, stockingSpentCents, stockingCommittedCents,
              giftCount, stockingCount, countsByStatus: Record<status, number> }],
   fairness: [{ personId, spentCents, committedCents, giftCount }],   // kids only
   attention: {
@@ -81,6 +82,7 @@ Gift = {
 - **Committed** = the sum of effective prices for gifts with status `planned`
 - `idea` and `returned` gifts count toward neither.
 - **Remaining** = budget − spent − committed. For the totals, the budget is the season's `overallBudgetCents`.
+- **Budget bucket rule (per person):** if the person's `stockingBudgetCents` > 0, their `budgetCents` is compared against the non-stocking share only (`giftsSpentCents + giftsCommittedCents`) and `stockingBudgetCents` against the stocking share (`stockingSpentCents + stockingCommittedCents`); each bucket has its own remaining and over state. If `stockingBudgetCents` is 0, stocking gifts count toward the main budget (compare `budgetCents` against `spentCents + committedCents`) and there is no stocking bucket. A person is over budget when any bucket with a budget > 0 has spent + committed above it. Shared helpers: `personBudgetBuckets` (server, `src/worker/rules.ts`) and `budgetBuckets` (web, `web/src/lib/format.ts`).
 - **Return-by warning:** applies to gifts with status `ordered`, `received`, or `wrapped` that have a `returnBy` date. It's `red` if `returnBy` is before today, and `amber` if it's within the next 7 days.
 
 ### Surprise rule (enforced server-side on every route)
@@ -122,13 +124,13 @@ The Phase 1 rules still apply: cents, `{ error }` errors, the session cookie, an
 
 ## Unchanged, computed client-side from `/gifts` + `/people`
 The shopping list (by store), the wrapping and Christmas Eve checklist, the givers matrix, and the ideas inbox (`/gifts?seasonId=none`).
-The dashboard already returns `stockingBudgetCents` and `stockingCount` per person. Phase 2 also adds `stockingSpentCents` and `stockingCommittedCents` to each `people[]` entry, using the same money rules but only for `category = "stocking"` (0 when hidden).
+The dashboard already returns `stockingBudgetCents` and `stockingCount` per person. Phase 2 also adds `stockingSpentCents` and `stockingCommittedCents` to each `people[]` entry, using the same money rules but only for `category = "stocking"` (0 when hidden). Each entry also has `giftsSpentCents` and `giftsCommittedCents`: the same money rules for every other category (0 when hidden). `spentCents`/`committedCents` stay the person's **total** share, stocking included, so `spentCents = giftsSpentCents + stockingSpentCents` (same for committed). See the budget bucket rule under Money rules.
 
 ## Feedback changes (from first use)
 
 ### Budget allocation
 `GET /dashboard` → `totals` gains:
-- `allocatedCents`: the sum of `budgetCents` across person budgets for the season, counting only people who aren't archived and aren't `giverOnly`. **This includes the viewer's own budget**, since a budget amount isn't a surprise; only gifts are hidden.
+- `allocatedCents`: the sum of `budgetCents + stockingBudgetCents` across person budgets for the season, counting only people who aren't archived and aren't `giverOnly`. **This includes the viewer's own budget**, since a budget amount isn't a surprise; only gifts are hidden.
 - `unallocatedCents` = `overallBudgetCents − allocatedCents`. A negative value means **over-allocated**.
 
 The UI shows "Allocated $X of $Y · $Z unallocated", or a warning "Over-allocated by $Z", on the dashboard pot card and above the Settings budgets table (live as budgets are edited).
@@ -212,7 +214,8 @@ Receipt photos, avatars, and nightly backups are out of scope by decision. D1 Ti
 - Overall totals count every gift **once**, at full effective price.
 - Per-person `spentCents` and `committedCents`: each recipient gets an **even share**, `floor(price / n)`. The remainder cents go one each to the recipients in ascending `person_id` order, so the shares always add up to the price. The stocking figures, fairness, and `giftCount` work the same way; `giftCount` counts the gift once for each recipient.
 - Family gifts don't count toward any person. The dashboard gains `family: { budgetCents, spentCents, committedCents, giftCount }`.
-- `totals.allocatedCents` = the sum of person budgets **plus** `familyBudgetCents`.
+- `totals.allocatedCents` = the sum of person budgets (gift **and** stocking budgets) **plus** `familyBudgetCents`. Overall `spentCents`/`committedCents`/`remainingCents` are unchanged: every gift counts once.
+- The split applies to each bucket separately: a shared stocking gift splits into each recipient's stocking figures, a shared non-stocking gift into their gifts figures.
 
 ## Surprise rule (updated)
 - A non-family gift is hidden from the viewer when `viewer.personId ∈ recipientIds` and the season isn't past or archived (the ideas inbox counts as never past).

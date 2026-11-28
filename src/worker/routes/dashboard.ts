@@ -26,6 +26,9 @@ export interface DashboardPerson {
   stockingBudgetCents: number;
   spentCents: number;
   committedCents: number;
+  /** Non-stocking share (spentCents/committedCents minus the stocking figures). */
+  giftsSpentCents: number;
+  giftsCommittedCents: number;
   stockingSpentCents: number;
   stockingCommittedCents: number;
   giftCount: number;
@@ -49,7 +52,10 @@ export interface Dashboard {
     committedCents: number;
     remainingCents: number;
     giftCount: number;
-    /** Sum of person budgets (non-archived, non-giver-only people, viewer included) plus the family budget. */
+    /**
+     * Sum of person budgets, gift + stocking (non-archived, non-giver-only people, viewer
+     * included), plus the family budget.
+     */
     allocatedCents: number;
     /** overallBudgetCents − allocatedCents; negative = over-allocated. */
     unallocatedCents: number;
@@ -130,7 +136,7 @@ export async function buildDashboard(
   // plus the family budget.
   const allocatable = new Set(allPeople.filter((p) => !p.archived && !p.giverOnly).map((p) => p.id));
   const allocatedCents = budgets.reduce(
-    (sum, b) => (allocatable.has(b.personId) ? sum + b.budgetCents : sum),
+    (sum, b) => (allocatable.has(b.personId) ? sum + b.budgetCents + b.stockingBudgetCents : sum),
     season.familyBudgetCents,
   );
 
@@ -143,6 +149,8 @@ export async function buildDashboard(
         stockingBudgetCents: 0,
         spentCents: 0,
         committedCents: 0,
+        giftsSpentCents: 0,
+        giftsCommittedCents: 0,
         stockingSpentCents: 0,
         stockingCommittedCents: 0,
         giftCount: 0,
@@ -157,6 +165,10 @@ export async function buildDashboard(
       list.filter((g) => g.category === "stocking"),
       p.id,
     );
+    const giftsMoney = sumMoneyFor(
+      list.filter((g) => g.category !== "stocking"),
+      p.id,
+    );
     const countsByStatus = emptyStatusCounts();
     for (const g of list) countsByStatus[g.status]++;
     const b = budgetBy.get(p.id);
@@ -167,6 +179,8 @@ export async function buildDashboard(
       stockingBudgetCents: b?.stockingBudgetCents ?? 0,
       spentCents: money.spentCents,
       committedCents: money.committedCents,
+      giftsSpentCents: giftsMoney.spentCents,
+      giftsCommittedCents: giftsMoney.committedCents,
       stockingSpentCents: stockingMoney.spentCents,
       stockingCommittedCents: stockingMoney.committedCents,
       giftCount: money.giftCount,

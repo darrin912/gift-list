@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { ALL_STATUSES, centsToInput, effectivePriceCents, formatCents, formatDate, KIND_LABEL, parseDollars, STATUS_LABEL } from "../lib/format";
+import { ALL_STATUSES, budgetBuckets, centsToInput, effectivePriceCents, formatCents, formatDate, KIND_LABEL, parseDollars, STATUS_LABEL } from "../lib/format";
 import { useBudgets, useGifts, useHistory, useMe, usePeople, usePeopleMap } from "../lib/queries";
 import { useSeason } from "../lib/season";
 import { groupHistoryByYear, inDays, nextBirthday } from "../lib/phase3";
@@ -11,6 +11,7 @@ import { isShared, recipientLabel, shareFor } from "../lib/recipients";
 import { EmptyState, ErrorNote, Loading, Markdown, MoneyBar, PersonBadge, StatusPill, statusVar } from "../components/ui";
 import { IconChevronLeft, IconPlus } from "../components/Icons";
 import { Money } from "./GiftFormPage";
+import type { BudgetBucket } from "../lib/format";
 
 export default function PersonPage() {
   const id = Number(useParams().id);
@@ -33,6 +34,9 @@ export default function PersonPage() {
   const share = (g: (typeof list)[number]) => shareFor(effectivePriceCents(g), g, p.id);
   const spent = list.filter((g) => ["ordered", "received", "wrapped", "given"].includes(g.status)).reduce((s, g) => s + share(g), 0);
   const committed = list.filter((g) => g.status === "planned").reduce((s, g) => s + share(g), 0);
+  const stockingList = list.filter((g) => g.category === "stocking");
+  const stockingSpent = stockingList.filter((g) => ["ordered", "received", "wrapped", "given"].includes(g.status)).reduce((s, g) => s + share(g), 0);
+  const stockingCommitted = stockingList.filter((g) => g.status === "planned").reduce((s, g) => s + share(g), 0);
 
   return (
     <>
@@ -60,7 +64,7 @@ export default function PersonPage() {
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] md:items-start">
         <div className="space-y-5">
-          {season && !isMe && !giverOnly && <BudgetCard personId={p.id} seasonId={season.id} seasonName={season.name} spent={spent} committed={committed} />}
+          {season && !isMe && !giverOnly && <BudgetCard personId={p.id} seasonId={season.id} seasonName={season.name} spent={spent} committed={committed} stockingSpent={stockingSpent} stockingCommitted={stockingCommitted} />}
 
           <section className="card p-5">
             <h2 className="mb-3 text-[19px] font-bold">Sizes</h2>
@@ -196,7 +200,23 @@ function Note({ label, text }: { label: string; text: string }) {
   );
 }
 
-function BudgetCard({ personId, seasonId, seasonName, spent, committed }: { personId: number; seasonId: number; seasonName: string; spent: number; committed: number }) {
+function BudgetCard({
+  personId,
+  seasonId,
+  seasonName,
+  spent,
+  committed,
+  stockingSpent,
+  stockingCommitted,
+}: {
+  personId: number;
+  seasonId: number;
+  seasonName: string;
+  spent: number;
+  committed: number;
+  stockingSpent: number;
+  stockingCommitted: number;
+}) {
   const budgets = useBudgets(seasonId);
   const qc = useQueryClient();
   const row = budgets.data?.find((b) => b.personId === personId);
@@ -220,6 +240,9 @@ function BudgetCard({ personId, seasonId, seasonName, spent, committed }: { pers
   });
 
   const b = row?.budgetCents ?? 0;
+  const sb = row?.stockingBudgetCents ?? 0;
+  // Bucket rule: with a stocking budget, gifts and stocking each have their own budget.
+  const buckets = budgetBuckets({ budgetCents: b, stockingBudgetCents: sb, spentCents: spent, committedCents: committed, stockingSpentCents: stockingSpent, stockingCommittedCents: stockingCommitted });
   return (
     <section className="card p-5">
       <div className="flex items-baseline justify-between">
@@ -228,11 +251,14 @@ function BudgetCard({ personId, seasonId, seasonName, spent, committed }: { pers
       </div>
       {!editing ? (
         <>
-          <p className="tnum mt-2 text-[15px] text-muted">
-            <b className="text-[24px] text-ink">{formatCents(spent + committed, { round: true })}</b> {b > 0 ? `of ${formatCents(b, { round: true })}` : "· no budget set"}
-          </p>
-          {b > 0 && <MoneyBar spent={spent} committed={committed} budget={b} className="mt-3" />}
-          {(row?.stockingBudgetCents ?? 0) > 0 && <p className="mt-2 text-[14px] text-muted">🧦 Stocking budget {formatCents(row!.stockingBudgetCents)}</p>}
+          {buckets.stocking ? (
+            <>
+              <BucketStatus label="Gifts" b={buckets.gifts} />
+              <BucketStatus label="🧦 Stocking" b={buckets.stocking} />
+            </>
+          ) : (
+            <BucketStatus b={buckets.gifts} />
+          )}
           <button type="button" className="btn-quiet mt-4 w-full" onClick={() => setEditing(true)}>
             {b > 0 ? "Change budget" : "Set budget"}
           </button>
@@ -268,5 +294,25 @@ function BudgetCard({ personId, seasonId, seasonName, spent, committed }: { pers
         </form>
       )}
     </section>
+  );
+}
+
+/** "$X of $Y · $Z left|over" and a bar for one budget bucket (or the combined budget when no label). */
+function BucketStatus({ label, b }: { label?: string; b: BudgetBucket }) {
+  const used = b.spentCents + b.committedCents;
+  return (
+    <div className="mt-2">
+      {label && <div className="mt-3 text-[13px] font-semibold text-muted">{label}</div>}
+      <p className="tnum text-[15px] text-muted">
+        <b className={`${label ? "text-[19px]" : "text-[24px]"} ${b.over ? "text-berry" : "text-ink"}`}>{formatCents(used, { round: true })}</b>{" "}
+        {b.budgetCents > 0 ? `of ${formatCents(b.budgetCents, { round: true })}` : "· no budget set"}
+        {b.budgetCents > 0 && (
+          <span className={b.over ? "font-semibold text-berry" : ""}>
+            {" "}· {formatCents(Math.abs(b.remainingCents), { round: true })} {b.over ? "over" : "left"}
+          </span>
+        )}
+      </p>
+      {b.budgetCents > 0 && <MoneyBar spent={b.spentCents} committed={b.committedCents} budget={b.budgetCents} className="mt-2" />}
+    </div>
   );
 }

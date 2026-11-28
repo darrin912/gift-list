@@ -110,6 +110,51 @@ export function sumMoneyFor(
   return { spentCents, committedCents, giftCount };
 }
 
+/** A person's dashboard money figures, as the budget bucket rule needs them. */
+export interface PersonBudgetFigures {
+  budgetCents: number;
+  stockingBudgetCents: number;
+  /** Totals, stocking included. */
+  spentCents: number;
+  committedCents: number;
+  /** Non-stocking share. */
+  giftsSpentCents: number;
+  giftsCommittedCents: number;
+  /** category = "stocking" share. */
+  stockingSpentCents: number;
+  stockingCommittedCents: number;
+}
+
+export interface BudgetBucket {
+  budgetCents: number;
+  spentCents: number;
+  committedCents: number;
+  /** budget − spent − committed; negative = over. */
+  remainingCents: number;
+  /** A budget is set and spent + committed exceeds it. */
+  over: boolean;
+}
+
+function bucket(budgetCents: number, spentCents: number, committedCents: number): BudgetBucket {
+  const remaining = remainingCents(budgetCents, { spentCents, committedCents });
+  return { budgetCents, spentCents, committedCents, remainingCents: remaining, over: budgetCents > 0 && remaining < 0 };
+}
+
+/**
+ * The budget bucket rule. With a stocking budget (> 0), the main budget covers non-stocking gifts
+ * only and the stocking budget covers stocking gifts. Without one, stocking gifts count toward the
+ * main budget (the whole total) and there is no stocking bucket.
+ */
+export function personBudgetBuckets(p: PersonBudgetFigures): { gifts: BudgetBucket; stocking: BudgetBucket | null } {
+  if (p.stockingBudgetCents > 0) {
+    return {
+      gifts: bucket(p.budgetCents, p.giftsSpentCents, p.giftsCommittedCents),
+      stocking: bucket(p.stockingBudgetCents, p.stockingSpentCents, p.stockingCommittedCents),
+    };
+  }
+  return { gifts: bucket(p.budgetCents, p.spentCents, p.committedCents), stocking: null };
+}
+
 export function emptyStatusCounts(): Record<GiftStatus, number> {
   return Object.fromEntries(GIFT_STATUSES.map((s) => [s, 0])) as Record<GiftStatus, number>;
 }

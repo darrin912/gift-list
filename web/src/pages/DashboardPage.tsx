@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Dashboard, DashboardPerson, GiftStatus, Person } from "../api";
-import { formatCents, formatDate, isGiverOnly, ratio, returnPhrase, ALL_STATUSES, STATUS_LABEL } from "../lib/format";
+import type { BudgetBucket } from "../lib/format";
+import { budgetBuckets, formatCents, formatDate, isGiverOnly, ratio, returnPhrase, ALL_STATUSES, STATUS_LABEL } from "../lib/format";
 import { useActivity, usePeople, usePeopleMap, useDashboard } from "../lib/queries";
 import { ActivityRow } from "../components/Activity";
 import { useSeason } from "../lib/season";
@@ -197,6 +198,9 @@ function PeopleCards({ d, map }: { d: Dashboard; map: Map<number, Person> }) {
 
 function PersonCard({ r, person, honoree = false }: { r: DashboardPerson; person: Person; honoree?: boolean }) {
   const used = r.spentCents + r.committedCents;
+  // Bucket rule: with a stocking budget, gifts and stocking are each compared to their own budget.
+  const buckets = budgetBuckets(r);
+  const totalBudget = r.budgetCents + (buckets.stocking ? r.stockingBudgetCents : 0);
   return (
     <Link
       to={`/people/${person.id}`}
@@ -215,7 +219,10 @@ function PersonCard({ r, person, honoree = false }: { r: DashboardPerson; person
           ) : (
             <div className="tnum text-[15px] text-muted">
               <b className="text-ink">{formatCents(used, { round: true })}</b>
-              {r.budgetCents > 0 ? ` of ${formatCents(r.budgetCents, { round: true })}` : " · no budget set"}
+              {totalBudget > 0 ? ` of ${formatCents(totalBudget, { round: true })}` : " · no budget set"}
+              {!buckets.stocking && buckets.gifts.over && (
+                <span className="font-semibold text-berry"> · {formatCents(-buckets.gifts.remainingCents, { round: true })} over</span>
+              )}
             </div>
           )}
         </div>
@@ -223,8 +230,14 @@ function PersonCard({ r, person, honoree = false }: { r: DashboardPerson; person
       </div>
       {!r.hidden && (
         <>
-          {r.budgetCents > 0 && <MoneyBar spent={r.spentCents} committed={r.committedCents} budget={r.budgetCents} className="mt-3" />}
-          {r.stockingBudgetCents > 0 && <StockingLine r={r} />}
+          {buckets.stocking ? (
+            <>
+              <BucketLine label="Gifts" icon="🎁" b={buckets.gifts} />
+              <BucketLine label="Stocking" icon="🧦" b={buckets.stocking} />
+            </>
+          ) : (
+            r.budgetCents > 0 && <MoneyBar spent={r.spentCents} committed={r.committedCents} budget={r.budgetCents} className="mt-3" />
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
             {ALL_STATUSES.filter((s) => (r.countsByStatus[s] ?? 0) > 0).map((s: GiftStatus) => (
               <span key={s} className="inline-flex items-center gap-1">
@@ -377,21 +390,26 @@ function Row({ to, title, meta, tone, dot }: { to: string; title: string; meta: 
   );
 }
 
-function StockingLine({ r }: { r: DashboardPerson }) {
-  const spent = r.stockingSpentCents ?? 0;
-  const committed = r.stockingCommittedCents ?? 0;
-  const used = spent + committed;
-  const over = used > r.stockingBudgetCents;
+/** One budget bucket (gifts or stocking): "$X of $Y · $Z left|over" and its own bar. */
+function BucketLine({ label, icon, b }: { label: string; icon: string; b: BudgetBucket }) {
+  const used = b.spentCents + b.committedCents;
   return (
-    <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-1">
-      <span className="text-[15px]" aria-hidden="true">🧦</span>
-      <div className="flex items-baseline justify-between gap-2 text-[13px]">
-        <span className="text-muted">Stocking</span>
-        <span className={`tnum ${over ? "font-semibold text-berry" : "text-muted"}`}>
-          <b className={over ? "" : "text-ink"}>{formatCents(used, { round: true })}</b> of {formatCents(r.stockingBudgetCents, { round: true })}
+    <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-1" data-bucket={label.toLowerCase()} data-over={b.over || undefined}>
+      <span className="text-[15px]" aria-hidden="true">{icon}</span>
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 text-[13px]">
+        <span className="text-muted">{label}</span>
+        <span className={`tnum ${b.over ? "font-semibold text-berry" : "text-muted"}`}>
+          <b className={b.over ? "" : "text-ink"}>{formatCents(used, { round: true })}</b>
+          {b.budgetCents > 0 ? (
+            <>
+              {" "}of {formatCents(b.budgetCents, { round: true })} · {formatCents(Math.abs(b.remainingCents), { round: true })} {b.over ? "over" : "left"}
+            </>
+          ) : (
+            " · no budget set"
+          )}
         </span>
       </div>
-      <MoneyBar spent={spent} committed={committed} budget={r.stockingBudgetCents} className="col-start-2 !h-1.5" />
+      {b.budgetCents > 0 && <MoneyBar spent={b.spentCents} committed={b.committedCents} budget={b.budgetCents} className="col-start-2 !h-1.5" />}
     </div>
   );
 }
