@@ -1,3 +1,4 @@
+import { VisitButton } from "../components/VisitButton";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -366,6 +367,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
               <IconSparkle size={18} className={autofill.isPending ? "animate-pulse" : ""} />
               {autofill.isPending ? "Looking…" : "Auto-fill"}
             </button>
+            <VisitButton url={f.url} />
           </div>
           {preview ? (
             <p

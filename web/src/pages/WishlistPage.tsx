@@ -1,3 +1,4 @@
+import { VisitButton } from "../components/VisitButton";
 import { useCallback, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -135,6 +136,7 @@ export default function WishlistPage() {
               <IconSparkle size={18} className={fill.pending ? "animate-pulse" : ""} />
               <span className="hidden min-[380px]:inline">{fill.pending ? "Looking…" : "Auto-fill"}</span>
             </button>
+            <VisitButton url={f.url} />
           </div>
           <AutofillNote note={fill.note} />
         </div>
@@ -346,6 +348,7 @@ export function EditWish({
               <IconSparkle size={18} className={fill.pending ? "animate-pulse" : ""} />
               {fill.pending ? "Looking…" : "Auto-fill"}
             </button>
+            <VisitButton url={f.url} />
           </div>
           <AutofillNote note={fill.note} />
         </Field>
