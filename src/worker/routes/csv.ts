@@ -1,5 +1,5 @@
 // GET /export.csv and POST /import.
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   activityLog,
@@ -19,7 +19,7 @@ import {
 import { importedSummary } from "../activity";
 import { CsvError, parseCsv, safeTextCell, toCsv, unescapeTextCell } from "../csv";
 import { newWishRow } from "../rules";
-import { loadGiverIds, loadVisibleGifts, type GiftWithSeason } from "../gift-access";
+import { loadGiverIds, loadVisibleGifts, notCoveredSql, type GiftWithSeason } from "../gift-access";
 import { fail, notFound, parseJson, parseQuery, zodMessage } from "../http";
 import { formatCents, parsePriceToCents } from "../price";
 import type { AppEnv } from "../types";
@@ -295,7 +295,7 @@ csvRoutes.get("/export.csv", async (c) => {
     if (!season) notFound("Season not found");
   }
   const [rows, allPeople] = await Promise.all([
-    loadVisibleGifts(db, c.var.user, c.var.today, season ? eq(gifts.seasonId, season.id) : undefined),
+    loadVisibleGifts(db, c.var.user, c.var.today, season ? and(eq(gifts.seasonId, season.id), notCoveredSql(c.var.user.id)) : notCoveredSql(c.var.user.id)),
     db.select().from(people).all(),
   ]);
   const givers = await loadGiverIds(

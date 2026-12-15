@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { giftGivers, giftRecipients, gifts, people, seasons } from "../../db/schema";
+import { giftGivers, giftRecipients, gifts, people, seasons, users } from "../../db/schema";
 import { copiedSummary, createdSummary, deletedSummary, logGiftActivity, recipientLabel, updatedSummary } from "../activity";
 import {
   getVisibleGift,
@@ -18,7 +18,7 @@ import { fail, idParam, parseJson, parseQuery, zodMessage } from "../http";
 import { checkFetchUrl } from "../link-preview";
 import { checkGiftPrice } from "../price-watch";
 import { takeRateLimit } from "../rate-limit";
-import { titlesSimilar } from "../rules";
+import { isGiftHidden, titlesSimilar } from "../rules";
 import { toGift, toSeason } from "../serialize";
 import type { AppEnv, Variables } from "../types";
 import { giftCreate, giftPatch, giftQuery, historyQuery, recipientsError, similarQuery, WISH_INPUT_FIELDS, wishCreate } from "../validation";
@@ -104,6 +104,33 @@ export async function checkRefs(
     const found = await db.select({ id: people.id }).from(people).where(inArray(people.id, refs.giverIds)).all();
     if (found.length !== refs.giverIds.length) fail(400, "giverIds: person not found");
   }
+}
+
+/**
+ * A wish original (or a private copy of one) is hidden from the wish's owner by the surprise rule.
+ * Whoever else edits it must not be able to change who it's for, family-ness or season so that it
+ * stops being hidden: the owner would then start seeing it, and learn what the other user did.
+ * 400s if the gift is hidden from its wish owner now but the resulting state would not be.
+ */
+async function guardWishOwnerSurprise(
+  db: Db,
+  today: string,
+  gift: GiftWithRecipients,
+  currentSeason: Parameters<typeof isGiftHidden>[1],
+  next: { isFamily: boolean; recipientIds: number[]; season: Parameters<typeof isGiftHidden>[1] },
+): Promise<void> {
+  const ownerUserId = gift.wishOwnerUserId ?? gift.copyOfOwnerUserId;
+  if (ownerUserId == null) return;
+  const owner = await db.select({ personId: users.personId, displayName: users.displayName }).from(users).where(eq(users.id, ownerUserId)).get();
+  if (!owner || owner.personId == null) return;
+  if (!isGiftHidden(gift, currentSeason, owner.personId, today)) return;
+  if (isGiftHidden({ isFamily: next.isFamily, recipientIds: next.recipientIds }, next.season, owner.personId, today)) return;
+  fail(
+    400,
+    gift.wishOwnerUserId != null
+      ? `This was wished for by ${owner.displayName}. To change who it's for or move it to a past season, make a private copy.`
+      : `This is a private copy of ${owner.displayName}'s wish. It can't be changed to be for someone else, a family gift or a past season.`,
+  );
 }
 
 /** "Ava", "Ava & Ben" (by ascending person id), or "the family". */
@@ -209,6 +236,7 @@ giftRoutes.get("/similar", async (c) => {
 
   const conds: SQL[] = [
     who,
+    notCoveredSql(user.id),
     isNotNull(gifts.seasonId),
     notInArray(gifts.status, [...SIMILAR_EXCLUDED_STATUSES]),
   ];
@@ -264,7 +292,7 @@ giftRoutes.patch("/:id", async (c) => {
   const id = idParam(c);
   const db = c.var.db;
   const user = c.var.user;
-  const before = (await getVisibleGift(db, user, c.var.today, id)).gift;
+  const { gift: before, season: beforeSeason } = await getVisibleGift(db, user, c.var.today, id);
   const { giverIds, recipientIds: recipientIdsIn, ...body } = await parseJson(c, giftPatch);
 
   // Recipients: setting isFamily: true alone clears the people; sending people alone makes it a
@@ -278,6 +306,8 @@ giftRoutes.patch("/:id", async (c) => {
   if (error) fail(400, error);
   const added = recipientIds ? recipientIds.filter((p) => !before.recipientIds.includes(p)) : [];
   await checkRefs(db, { seasonId: body.seasonId, newRecipientIds: added, giverIds });
+  const nextSeason = body.seasonId === undefined ? beforeSeason : body.seasonId === null ? null : ((await db.select().from(seasons).where(eq(seasons.id, body.seasonId)).get()) ?? null);
+  await guardWishOwnerSurprise(db, c.var.today, before, beforeSeason, { isFamily, recipientIds: nextRecipients, season: nextSeason });
 
   const row = await db
     .update(gifts)
@@ -336,8 +366,8 @@ giftRoutes.delete("/:id", async (c) => {
 
 /**
  * POST /gifts/:id/private-copy (phase 5): the viewer's own copy of someone else's wish, to plan
- * with privately. The original is reset (so money isn't counted twice) and marked as covered, which
- * hides it from the viewer's lists. Nothing here is visible to the wish's owner: their /wishlist
+ * with privately. The original is only marked as covered (nothing else on it changes), which
+ * leaves it out of the viewer's lists and money. Nothing here is visible to the wish's owner: their /wishlist
  * reads only their frozen wishes row, and the copy is a normal gift for them, hidden by the
  * surprise rule (its activity row is logged with no season, so it stays hidden from them).
  */
@@ -345,9 +375,14 @@ giftRoutes.post("/:id/private-copy", async (c) => {
   const id = idParam(c);
   const db = c.var.db;
   const user = c.var.user;
-  const { gift } = await getVisibleGift(db, user, c.var.today, id);
+  const { gift, season: giftSeason } = await getVisibleGift(db, user, c.var.today, id);
   if (gift.wishOwnerUserId == null || gift.wishOwnerUserId === user.id) fail(400, "Only someone else's wish can be copied");
   if (gift.coveredByGiftId != null) fail(409, "You already have a private copy of this wish");
+  // The copy starts with the original's recipients and season; it must be hidden from the owner.
+  const wishOwner = await db.select({ personId: users.personId }).from(users).where(eq(users.id, gift.wishOwnerUserId)).get();
+  if (wishOwner?.personId != null && !isGiftHidden(gift, giftSeason, wishOwner.personId, c.var.today)) {
+    fail(400, "This wish can't be copied right now.");
+  }
   const giverIds = (await loadGiverIds(db, [id])).get(id) ?? [];
   const now = new Date().toISOString();
   const row = await db
@@ -380,7 +415,7 @@ giftRoutes.post("/:id/private-copy", async (c) => {
   // Claim the original; if someone else covered it in the meantime, undo the copy.
   const claimed = await db
     .update(gifts)
-    .set({ status: "idea", actualPriceCents: null, coveredByGiftId: row.id, updatedBy: user.id, updatedAt: now })
+    .set({ coveredByGiftId: row.id })
     .where(and(eq(gifts.id, id), isNull(gifts.coveredByGiftId)))
     .returning({ id: gifts.id })
     .get();
@@ -427,7 +462,7 @@ export async function loadHistory(c: import("hono").Context<AppEnv>) {
     db,
     c.var.user,
     c.var.today,
-    and(hasRecipient(personId), isNotNull(gifts.seasonId), eq(seasons.isActive, false)),
+    and(hasRecipient(personId), isNotNull(gifts.seasonId), eq(seasons.isActive, false), notCoveredSql(c.var.user.id)),
   );
   const bySeason = new Map<number, { season: NonNullable<(typeof rows)[number]["season"]>; gifts: typeof rows }>();
   for (const r of rows) {

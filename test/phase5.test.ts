@@ -193,13 +193,15 @@ describe("phase 5: other users' view of a wish", () => {
   });
 
   it("the phase 5 fields never appear on the owner's own wishes, even once they're visible to them", async () => {
-    const { owner, past, selfIdea, patchGift, copy } = await setup();
+    const { owner, spouse, s1, selfIdea, patchGift, copy } = await setup();
     const a = await selfIdea({ title: "Shown later" });
-    await patchGift(a.id, { seasonId: past.id, status: "given" }); // past season: visible to the owner
+    await patchGift(a.id, { seasonId: s1.id, status: "given" });
     const b = await selfIdea({ title: "Copied then shown" });
     const c = await copy(b.id);
-    await patchGift(c.id, { seasonId: past.id, status: "given" });
-    await patchGift(b.id, { seasonId: past.id });
+    await patchGift(c.id, { seasonId: s1.id, status: "given" });
+    await patchGift(b.id, { seasonId: s1.id });
+    // Once the season has passed (time, not the other user), they become visible to the owner.
+    await call(`/seasons/${s1.id}`, { method: "PATCH", cookie: spouse.cookie, body: { date: addDays(today, -10) } });
     const mine = (await call("/gifts", { cookie: owner.cookie })).body.filter((g: any) => [a.id, b.id, c.id].includes(g.id));
     expect(mine.map((g: any) => g.id).sort()).toEqual([a.id, b.id, c.id].sort());
     for (const g of mine) {
@@ -260,7 +262,7 @@ describe("phase 5: private copy", () => {
     });
     expect(await spouseGift(c.id)).toEqual(c);
     const orig = await spouseGift(w.id);
-    expect(orig).toMatchObject({ status: "idea", actualPriceCents: null, coveredByGiftId: c.id, wishOriginalTitle: "Record player" });
+    expect(orig).toMatchObject({ coveredByGiftId: c.id, wishOriginalTitle: "Record player" });
 
     // Money isn't double counted.
     const after = (await call(`/dashboard?seasonId=${s1.id}`, { cookie: spouse.cookie })).body;
@@ -291,7 +293,7 @@ describe("phase 5: private copy", () => {
 
     // Deleting the copy brings the original back as a normal wish idea.
     expect((await call(`/gifts/${c.id}`, { method: "DELETE", cookie: spouse.cookie })).status).toBe(200);
-    expect(await spouseGift(w.id)).toMatchObject({ coveredByGiftId: null, status: "idea" });
+    expect(await spouseGift(w.id)).toMatchObject({ coveredByGiftId: null, status: "ordered" });
     expect(await ids("")).toContain(w.id);
     // ...and it can be copied again.
     await copy(w.id);
@@ -371,6 +373,48 @@ describe("phase 5: nothing others do leaks to the owner", () => {
     for (const w of [a, b, c, d]) {
       const r = await call(`/wishlist/${w.id}`, { method: "DELETE", cookie: owner.cookie });
       expect(`${r.status} ${r.text}`).toBe(`${td.status} ${td.text}`);
+    }
+  });
+});
+
+describe("phase 5: the other user can't un-hide a wish or its private copy from the owner", () => {
+  it("rejects moves that would show it to the owner, and allows moves into a live season", async () => {
+    const { owner, spouse, s1, s2, kid, wish, selfIdea, copy } = await setup();
+    const ctx = { s1, s2, personId: owner.personId };
+    const archivedSeason = (await call("/seasons", { method: "POST", cookie: spouse.cookie, body: { name: `Old ${owner.personId}`, date: addDays(today, 90) } })).body;
+    await call(`/seasons/${archivedSeason.id}`, { method: "PATCH", cookie: spouse.cookie, body: { archived: true } });
+    const past = (await call("/seasons", { method: "POST", cookie: spouse.cookie, body: { name: `Past2 ${owner.personId}`, date: addDays(today, -50) } })).body;
+    const w1 = await wish({ title: "Wish A" });
+    const w2 = await selfIdea({ title: "Wish B" });
+    const original = [w1.id, w2.id];
+    const c1 = await copy(w1.id);
+    const ids = [w2.id, c1.id];
+    // Put them in a live season first (allowed).
+    const titles = ["Wish A", "Wish B"];
+    const snap = async () => ({ views: await ownerViews(owner, ctx, titles), byId: await Promise.all([...original, c1.id].map(async (i) => (await call(`/gifts/${i}`, { cookie: owner.cookie })).text)) });
+    const attempts: Record<string, unknown>[] = [
+      { recipientIds: [kid.id] },
+      { isFamily: true },
+      { seasonId: past.id },
+      { seasonId: archivedSeason.id },
+    ];
+    for (const target of ids) {
+      for (const body of attempts) {
+        const before = await snap();
+        const res = await call(`/gifts/${target}`, { method: "PATCH", cookie: spouse.cookie, body });
+        expect(res.status, JSON.stringify(body) + res.text).toBe(400);
+        expect(await snap()).toEqual(before);
+      }
+    }
+    // The wish original's error names the owner.
+    const e = await call(`/gifts/${w2.id}`, { method: "PATCH", cookie: spouse.cookie, body: { isFamily: true } });
+    expect(e.body.error ?? e.text).toContain("Robin");
+    // Moves into a live season keep it hidden and are allowed.
+    for (const target of [w2.id, c1.id]) {
+      const before = await snap();
+      const res = await call(`/gifts/${target}`, { method: "PATCH", cookie: spouse.cookie, body: { seasonId: s1.id } });
+      expect(res.status, res.text).toBe(200);
+      expect(await snap()).toEqual(before);
     }
   });
 });

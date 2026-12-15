@@ -305,10 +305,10 @@ describe("wishlist: nothing the spouse does leaks to the owner", () => {
       ["add a recipient", () => patchGift(ws[0].id, { recipientIds: [owner.personId, kid.id] })],
       ["clear wished", () => patchGift(ws[1].id, { wished: false })],
       ["move to a live season", () => patchGift(ws[2].id, { seasonId: s1.id, status: "ordered" })],
-      ["move to a past season", () => patchGift(ws[3].id, { seasonId: past.id, status: "given" })],
+      ["move to a past season", async () => expect((await call(`/gifts/${ws[3].id}`, { method: "PATCH", cookie: spouse.cookie, body: { seasonId: past.id, status: "given" } })).status).toBe(400)],
       ["hard delete", async () => expect((await call(`/gifts/${ws[4].id}`, { method: "DELETE", cookie: spouse.cookie })).status).toBe(200)],
-      ["make it a family gift", () => patchGift(ws[5].id, { isFamily: true })],
-      ["give it to someone else", () => patchGift(ws[6].id, { recipientIds: [kid.id] })],
+      ["make it a family gift", async () => expect((await call(`/gifts/${ws[5].id}`, { method: "PATCH", cookie: spouse.cookie, body: { isFamily: true } })).status).toBe(400)],
+      ["give it to someone else", async () => expect((await call(`/gifts/${ws[6].id}`, { method: "PATCH", cookie: spouse.cookie, body: { recipientIds: [kid.id] } })).status).toBe(400)],
     ];
     for (const [label, step] of steps) {
       await step();
@@ -332,11 +332,11 @@ describe("wishlist: nothing the spouse does leaks to the owner", () => {
     expect((await call("/wishlist", { cookie: owner.cookie })).body).toEqual([]);
 
     // The gift itself still follows the surprise rule: hidden while its season is live (or it's
-    // shared with the owner), shown normally once its season is past.
+    // shared with the owner); the other user can't move it to a past season (400 above).
     const visible = (await call("/gifts", { cookie: owner.cookie })).body.map((g: any) => g.id);
     expect(visible).not.toContain(ws[0].id);
     expect(visible).not.toContain(ws[2].id);
-    expect(visible).toContain(ws[3].id);
+    expect(visible).not.toContain(ws[3].id);
     // The spouse's views treat the deleted gift as deleted.
     expect((await call(`/gifts/${ws[4].id}`, { cookie: spouse.cookie })).status).toBe(404);
     // Activity about the owner's own wishlist actions stays hidden from the owner.
