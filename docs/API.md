@@ -301,3 +301,52 @@ Wishlist items stay **hidden** from their owner in all existing routes (`/gifts`
 - `attention.withdrawnWishes` lists every visible gift with `withdrawn_at` set and status `ordered`, `received`, or `wrapped`.
 - `GET /stores` never counts gifts that are the viewer's own wishes.
 - `GET /users` → `[{ id, displayName, personId }]` (no emails): display names for the wishlist badge and the remove confirmation.
+
+---
+
+# Phase 5: Wishes = ideas for yourself
+
+The user's rule: **adding an idea for yourself and adding to your wishlist are the same thing.** Either way it's one item. It shows on the owner's wishlist **and** in the owner's Ideas, tagged "wished for". Other users see it as an idea tagged "🎁 <Name> wished for this".
+
+## Creating
+- Server-side and for every client: `POST /gifts` whose recipients are **exactly the viewer** (`recipientIds = [viewer.personId]`, not family) is handled exactly like `POST /wishlist`:
+  - Only wish fields are kept: title, description, url, imageUrl, category, priority, estPriceCents.
+  - `status` is forced to `idea`, `wished` to true, and `seasonId` to null (the inbox).
+  - Other fields in the request (status, store, prices, givers, etc.) are ignored.
+  - The response is a WishItem with status 201.
+- Multi-recipient gifts that include the viewer are **not** wishes; they keep the normal surprise behavior.
+- `POST /wishlist` no longer takes `seasonId`; new wishes always go to the inbox. Existing wishes that have an owner-chosen season keep it, and still expire when that season becomes past or archived.
+- `PATCH /wishlist/:id` can no longer change `seasonId`.
+
+## Owner's view
+- Unchanged: wishes stay hidden from the owner on `/gifts`, the dashboard, and so on. The owner sees them only through `/wishlist`, which is built from the owner's frozen `wishes` row.
+- The Ideas page shows a **"Your wishes"** section at the top, built from `GET /wishlist`. Items are tagged "✨ You wished for this", show details only, and are editable through the existing wishlist edit sheet. It's the same data as the My wishlist page; both stay.
+- An item never leaves the owner's Ideas or wishlist because of anything someone else does. It leaves only when the owner removes it, or when its owner-chosen season passes.
+
+## Gift form "wish mode"
+- When creating a gift with **only yourself** selected in "For", the form switches to wish mode:
+  - It hides status, store, actual price, order and tracking numbers, return-by, givers, season, and watch-price.
+  - It keeps title, link (with auto-fill), image, notes, priority, estimated price, and category.
+  - Banner: "This goes on your wishlist. <Other user> can see it; you'll never see whether it's bought."
+  - Save → `POST /wishlist`.
+- The same applies to Ideas quick-add when the recipient is yourself.
+
+## Other users' view of a wish
+- Gift JSON for non-owners gains `wishOriginalTitle: string|null`: the title in the owner's frozen wish. It's null for non-wishes and never returned to the owner.
+- Tag "🎁 <Name> wished for this" (replaces the "From <Name>'s wishlist" wording) on cards, the table, Ideas, and the gift form.
+- When the viewer edits a wish someone else created, the gift form shows: "<Owner> still sees their original: "<wishOriginalTitle>". Your changes are private." It also has a link, **"Make a private copy"**.
+
+## Private copy
+- `POST /gifts/:id/private-copy` (only for a wish item the viewer doesn't own) → the new Gift, 201.
+  - Creates a gift with `created_by` = the viewer, the same recipients, and copies of title, description, url, imageUrl, category, priority, estPriceCents, actualPriceCents, store, status, seasonId, givers, and order and tracking fields. It is **not** a wish, and `wished` is true.
+  - The original is reset so it doesn't double-count money: `status = idea`, actual price cleared, and `covered_by_gift_id = <copy id>`.
+  - Returns 409 if the original is already covered.
+- `Gift` gains `coveredByGiftId: number|null` (non-owners only; never affects the owner's view).
+- Non-owner views:
+  - Covered originals are excluded by default from `/gifts` lists, shopping, wrapping, the givers matrix, and Ideas. `GET /gifts?includeCovered=1` includes them.
+  - The copy shows "📋 Copy of <Name>'s wish". The gift form of a covered original shows "Covered by your copy →".
+- Deleting the copy clears `covered_by_gift_id` on the original, so it reappears as a normal wish idea for non-owners.
+
+## Migration 0008
+- `gifts.covered_by_gift_id` (nullable, `ON DELETE SET NULL` semantics; implement in the app if SQLite FK changes are awkward).
+- Backfill `wishes` rows for existing gifts created by a user for exactly themselves (not family) that have no wish row, **only when** `updated_by = created_by` and `status = 'idea'`. Anything else stays hidden, since its current fields may hold someone else's private changes.
