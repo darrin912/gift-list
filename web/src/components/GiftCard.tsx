@@ -4,7 +4,7 @@ import { ADVANCE_LABEL, ALL_STATUSES, CATEGORY_LABEL, effectivePriceCents, forma
 import { priceWatchInfo } from "../lib/phase3";
 import { isFamilyGift, isShared, recipientColor, recipientLabel } from "../lib/recipients";
 import { useUpdateGift, useUsers } from "../lib/queries";
-import { wishBadgeText, wishOwnerName } from "../lib/wishlist";
+import { copyBadgeText, userName, wishBadgeText, wishOwnerName } from "../lib/wishlist";
 import { IconCheck, IconStar } from "./Icons";
 import { Markdown, StatusTrack, statusVar } from "./ui";
 
@@ -30,11 +30,29 @@ export function SharedBadge({ label, className = "" }: { label?: string; classNa
 }
 
 /**
- * Phase 4 badges for the people who plan gifts: "🎁 From Darrin's wishlist" (the creator's display
- * name, from GET /users) and, once withdrawn, a gentle "No longer wanted".
+ * Badges for the people who plan gifts (names from GET /users): "🎁 Robin wished for this" on a
+ * wish (and, once withdrawn, a gentle "No longer wanted"), or "📋 Copy of Robin's wish" on your
+ * private copy of one.
  */
-export function WishlistBadges({ gift, className = "" }: { gift: Pick<Gift, "isWishlistItem" | "createdBy" | "withdrawnAt">; className?: string }) {
+export function WishlistBadges({
+  gift,
+  className = "",
+}: {
+  gift: Pick<Gift, "isWishlistItem" | "createdBy" | "withdrawnAt" | "copyOf">;
+  className?: string;
+}) {
   const users = useUsers();
+  if (gift.copyOf) {
+    const text = copyBadgeText(userName(gift.copyOf.ownerUserId, users.data ?? []));
+    return (
+      <span className={`flex min-w-0 flex-wrap items-center gap-1.5 ${className}`}>
+        <span className="inline-flex min-w-0 max-w-full items-center rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-bold text-ink" title={text}>
+          <span aria-hidden="true">📋&nbsp;</span>
+          <span className="truncate">{text}</span>
+        </span>
+      </span>
+    );
+  }
   if (!gift.isWishlistItem) return null;
   const text = wishBadgeText(wishOwnerName(gift, users.data ?? []));
   return (

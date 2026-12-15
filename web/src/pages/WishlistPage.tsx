@@ -11,11 +11,9 @@ import {
   linkHost,
   otherUsersLabel,
   removeConfirmText,
-  todayUtc,
   wishChanges,
   wishFormFrom,
   wishInputFrom,
-  wishSeasons,
   type WishForm,
 } from "../lib/wishlist";
 import { EmptyState, ErrorNote, Loading, Markdown, MarkdownHint, Sheet, UndoBar, type UndoState } from "../components/ui";
@@ -269,7 +267,8 @@ function WishCard({ wish, season, onEdit }: { wish: WishItem; season: string | n
   );
 }
 
-function EditWish({
+/** The wishlist edit sheet (also used by the Ideas page's "Your wishes"). */
+export function EditWish({
   wish,
   others,
   onClose,
@@ -282,7 +281,6 @@ function EditWish({
   onSaved: (before: WishItem, changes: WishInput) => void;
   onRemoved: () => void;
 }) {
-  const { seasons } = useSeason();
   const [f, setF] = useState<WishForm>(() => wishFormFrom(wish));
   const latest = useRef(f);
   latest.current = f;
@@ -290,8 +288,6 @@ function EditWish({
   const [err, setErr] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const set = <K extends keyof WishForm>(k: K, v: WishForm[K]) => setF((p) => ({ ...p, [k]: v }));
-  const choices = wishSeasons(seasons, todayUtc());
-  const keepCurrent = f.seasonId != null && !choices.some((s) => s.id === f.seasonId);
 
   const save = useMutation({
     mutationFn: (changes: WishInput) => api.wishlist.update(wish.id, changes),
@@ -361,22 +357,9 @@ function EditWish({
             </div>
           )}
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="About how much?" htmlFor="w-est">
-            <Money id="w-est" value={f.est} onChange={(v) => set("est", v)} />
-          </Field>
-          <Field label="When" htmlFor="w-season">
-            <select id="w-season" className="field" value={f.seasonId ?? "none"} onChange={(e) => set("seasonId", e.target.value === "none" ? null : Number(e.target.value))}>
-              <option value="none">Any time</option>
-              {keepCurrent && <option value={f.seasonId!}>{seasons.find((s) => s.id === f.seasonId)?.name ?? "Current"}</option>}
-              {choices.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
+        <Field label="About how much?" htmlFor="w-est">
+          <Money id="w-est" value={f.est} onChange={(v) => set("est", v)} />
+        </Field>
         <fieldset>
           <legend className="label">How much do you want it?</legend>
           <div className="flex flex-wrap gap-1 rounded-xl bg-surface-2 p-1">

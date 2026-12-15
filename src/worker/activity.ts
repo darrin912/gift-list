@@ -58,6 +58,10 @@ export function deletedSummary(title: string, recipientLabel: string): string {
   return `Deleted ${q(title)} for ${recipientLabel}`;
 }
 
+export function copiedSummary(title: string, recipientLabel: string): string {
+  return `Made a private copy of ${q(title)} for ${recipientLabel}`;
+}
+
 export function wishAddedSummary(title: string): string {
   return `Added ${q(title)} to their wishlist`;
 }

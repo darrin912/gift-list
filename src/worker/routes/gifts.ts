@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { giftGivers, giftRecipients, gifts, people, seasons, wishes } from "../../db/schema";
-import { createdSummary, deletedSummary, logGiftActivity, logWishActivity, recipientLabel, updatedSummary, wishAddedSummary } from "../activity";
+import { giftGivers, giftRecipients, gifts, people, seasons } from "../../db/schema";
+import { copiedSummary, createdSummary, deletedSummary, logGiftActivity, recipientLabel, updatedSummary } from "../activity";
 import {
   getVisibleGift,
   hasAnyRecipient,
@@ -10,16 +10,19 @@ import {
   isWishlistItemSql,
   loadGiverIds,
   loadVisibleGifts,
+  NO_WISH,
+  notCoveredSql,
   type GiftWithRecipients,
 } from "../gift-access";
-import { fail, idParam, parseJson, parseQuery } from "../http";
+import { fail, idParam, parseJson, parseQuery, zodMessage } from "../http";
 import { checkFetchUrl } from "../link-preview";
 import { checkGiftPrice } from "../price-watch";
 import { takeRateLimit } from "../rate-limit";
-import { newWishRow, titlesSimilar } from "../rules";
+import { titlesSimilar } from "../rules";
 import { toGift, toSeason } from "../serialize";
 import type { AppEnv, Variables } from "../types";
-import { giftCreate, giftPatch, giftQuery, historyQuery, recipientsError, similarQuery } from "../validation";
+import { giftCreate, giftPatch, giftQuery, historyQuery, recipientsError, similarQuery, WISH_INPUT_FIELDS, wishCreate } from "../validation";
+import { createWish } from "./wishlist";
 
 export const CHECK_PRICE_MAX_PER_MINUTE = 10;
 export const SIMILAR_MAX = 5;
@@ -51,6 +54,9 @@ giftRoutes.get("/", async (c) => {
   if (f.wished !== undefined) conds.push(eq(gifts.wished, f.wished === "1"));
   if (f.wishlist === "1") conds.push(isWishlistItemSql);
   else if (f.wishlist === "0") conds.push(sql`NOT ${isWishlistItemSql}`);
+  // Phase 5: someone else's wish the viewer has covered with a private copy is left out (their
+  // copy is what they plan with). Never left out for the wish's owner.
+  if (f.includeCovered !== "1") conds.push(notCoveredSql(c.var.user.id));
   if (f.q) {
     const pattern = `%${escapeLike(f.q)}%`;
     conds.push(
@@ -68,7 +74,7 @@ giftRoutes.get("/", async (c) => {
     c.var.db,
     rows.map((r) => r.gift.id),
   );
-  return c.json(rows.map((r) => toGift(r.gift, givers.get(r.gift.id) ?? [])));
+  return c.json(rows.map((r) => toGift(r.gift, givers.get(r.gift.id) ?? [], c.var.user.id)));
 });
 
 /**
@@ -115,16 +121,42 @@ function recipientRows(giftId: number, personIds: number[]) {
   return personIds.map((personId) => ({ giftId, personId }));
 }
 
+/**
+ * Phase 5: whether a raw POST /gifts body is for exactly the viewer (not a family gift). Checked on
+ * the raw body so that nothing but the wish fields can affect the answer for a wish.
+ */
+function isForViewerOnly(raw: unknown, personId: number | null): raw is Record<string, unknown> {
+  if (personId == null || !raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    Array.isArray(r.recipientIds) &&
+    r.recipientIds.length === 1 &&
+    r.recipientIds[0] === personId &&
+    (r.isFamily === undefined || r.isFamily === false)
+  );
+}
+
 giftRoutes.post("/", async (c) => {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    fail(400, "Invalid JSON body");
+  }
+  // Phase 5: an idea for yourself alone is a wish, exactly like POST /wishlist: only the wish
+  // fields are kept (everything else in the request is ignored), and the answer is a WishItem.
+  if (isForViewerOnly(raw, c.var.user.personId)) {
+    const picked = Object.fromEntries(WISH_INPUT_FIELDS.filter((k) => k in raw).map((k) => [k, raw[k]]));
+    const parsed = wishCreate.safeParse(picked);
+    if (!parsed.success) fail(400, zodMessage(parsed.error));
+    return createWish(c, parsed.data);
+  }
+
   const { giverIds, recipientIds, ...body } = await parseJson(c, giftCreate);
   const db = c.var.db;
   const user = c.var.user;
   await checkRefs(db, { seasonId: body.seasonId, newRecipientIds: recipientIds, giverIds });
   const now = new Date().toISOString();
-  // Phase 4: a gift you create for yourself alone is auto-marked wished, which makes it one of
-  // your wishlist items (reachable by you only through /wishlist, via its wishes row).
-  const forSelfOnly = !body.isFamily && recipientIds.length === 1 && recipientIds[0] === user.personId;
-  if (forSelfOnly) body.wished = true;
   const row = await db
     .insert(gifts)
     .values({
@@ -136,19 +168,16 @@ giftRoutes.post("/", async (c) => {
     })
     .returning()
     .get();
-  const gift: GiftWithRecipients = { ...row, recipientIds: [...recipientIds].sort((a, b) => a - b), creatorPersonId: user.personId };
+  const gift: GiftWithRecipients = { ...row, recipientIds: [...recipientIds].sort((a, b) => a - b), creatorPersonId: user.personId, ...NO_WISH };
   const label = await giftRecipientLabel(db, gift);
   await db.batch([
-    forSelfOnly
-      ? logWishActivity(db, { id: user.id, personId: user.personId! }, "create", gift.id, wishAddedSummary(gift.title))
-      : logGiftActivity(db, user.id, "create", gift, createdSummary(gift.title, label)),
-    ...(forSelfOnly ? [db.insert(wishes).values(newWishRow(gift.id, user.id, gift, now))] : []),
+    logGiftActivity(db, user.id, "create", gift, createdSummary(gift.title, label)),
     ...(recipientIds.length ? [db.insert(giftRecipients).values(recipientRows(gift.id, recipientIds))] : []),
     ...(giverIds.length ? [db.insert(giftGivers).values(giverIds.map((personId) => ({ giftId: gift.id, personId })))] : []),
   ]);
-  // Note: a gift created for yourself is returned this once (you just typed it) but is
-  // hidden from every later read by the surprise rule.
-  return c.json(toGift(gift, giverIds), 201);
+  // Note: a gift shared with you is returned this once (you just typed it) but is hidden from
+  // every later read by the surprise rule.
+  return c.json(toGift(gift, giverIds, user.id), 201);
 });
 
 /**
@@ -215,14 +244,20 @@ giftRoutes.post("/:id/check-price", async (c) => {
   }
   const result = await checkGiftPrice(db, gift);
   const givers = await loadGiverIds(db, [id]);
-  return c.json(toGift({ ...result.gift, recipientIds: gift.recipientIds, creatorPersonId: gift.creatorPersonId }, givers.get(id) ?? []));
+  return c.json(
+    toGift(
+      { ...result.gift, recipientIds: gift.recipientIds, creatorPersonId: gift.creatorPersonId, wishOwnerUserId: gift.wishOwnerUserId, wishTitle: gift.wishTitle, copyOfOwnerUserId: gift.copyOfOwnerUserId },
+      givers.get(id) ?? [],
+      c.var.user.id,
+    ),
+  );
 });
 
 giftRoutes.get("/:id", async (c) => {
   const id = idParam(c);
   const { gift } = await getVisibleGift(c.var.db, c.var.user, c.var.today, id);
   const givers = await loadGiverIds(c.var.db, [gift.id]);
-  return c.json(toGift(gift, givers.get(gift.id) ?? []));
+  return c.json(toGift(gift, givers.get(gift.id) ?? [], c.var.user.id));
 });
 
 giftRoutes.patch("/:id", async (c) => {
@@ -251,7 +286,14 @@ giftRoutes.patch("/:id", async (c) => {
     .returning()
     .get();
   if (!row) fail(404, "Gift not found");
-  const gift: GiftWithRecipients = { ...row, recipientIds: nextRecipients, creatorPersonId: before.creatorPersonId };
+  const gift: GiftWithRecipients = {
+    ...row,
+    recipientIds: nextRecipients,
+    creatorPersonId: before.creatorPersonId,
+    wishOwnerUserId: before.wishOwnerUserId,
+    wishTitle: before.wishTitle,
+    copyOfOwnerUserId: before.copyOfOwnerUserId,
+  };
 
   const label = await giftRecipientLabel(db, gift);
   const giversBefore = giverIds ? ((await loadGiverIds(db, [id])).get(id) ?? []) : [];
@@ -274,7 +316,7 @@ giftRoutes.patch("/:id", async (c) => {
   // Nothing changed -> no activity row and nothing to write.
   if (stmts.length) await db.batch(stmts as [(typeof stmts)[number], ...(typeof stmts)[number][]]);
   const givers = giverIds ?? (await loadGiverIds(db, [id])).get(id) ?? [];
-  return c.json(toGift(gift, givers));
+  return c.json(toGift(gift, givers, user.id));
 });
 
 giftRoutes.delete("/:id", async (c) => {
@@ -284,6 +326,8 @@ giftRoutes.delete("/:id", async (c) => {
   const { gift } = await getVisibleGift(db, user, c.var.today, id);
   const label = await giftRecipientLabel(db, gift);
   await db.batch([
+    // Phase 5: deleting a private copy uncovers the wish it was made from (the FK also does this).
+    db.update(gifts).set({ coveredByGiftId: null }).where(eq(gifts.coveredByGiftId, id)),
     db.delete(gifts).where(eq(gifts.id, id)),
     logGiftActivity(db, user.id, "delete", gift, deletedSummary(gift.title, label)),
   ]);
@@ -291,15 +335,81 @@ giftRoutes.delete("/:id", async (c) => {
 });
 
 /**
+ * POST /gifts/:id/private-copy (phase 5): the viewer's own copy of someone else's wish, to plan
+ * with privately. The original is reset (so money isn't counted twice) and marked as covered, which
+ * hides it from the viewer's lists. Nothing here is visible to the wish's owner: their /wishlist
+ * reads only their frozen wishes row, and the copy is a normal gift for them, hidden by the
+ * surprise rule (its activity row is logged with no season, so it stays hidden from them).
+ */
+giftRoutes.post("/:id/private-copy", async (c) => {
+  const id = idParam(c);
+  const db = c.var.db;
+  const user = c.var.user;
+  const { gift } = await getVisibleGift(db, user, c.var.today, id);
+  if (gift.wishOwnerUserId == null || gift.wishOwnerUserId === user.id) fail(400, "Only someone else's wish can be copied");
+  if (gift.coveredByGiftId != null) fail(409, "You already have a private copy of this wish");
+  const giverIds = (await loadGiverIds(db, [id])).get(id) ?? [];
+  const now = new Date().toISOString();
+  const row = await db
+    .insert(gifts)
+    .values({
+      seasonId: gift.seasonId,
+      title: gift.title,
+      description: gift.description,
+      url: gift.url,
+      imageUrl: gift.imageUrl,
+      category: gift.category,
+      status: gift.status,
+      wished: true,
+      priority: gift.priority,
+      estPriceCents: gift.estPriceCents,
+      actualPriceCents: gift.actualPriceCents,
+      store: gift.store,
+      orderNumber: gift.orderNumber,
+      trackingUrl: gift.trackingUrl,
+      returnBy: gift.returnBy,
+      isFamily: gift.isFamily,
+      copyOfWishId: gift.id,
+      createdBy: user.id,
+      updatedBy: user.id,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning()
+    .get();
+  // Claim the original; if someone else covered it in the meantime, undo the copy.
+  const claimed = await db
+    .update(gifts)
+    .set({ status: "idea", actualPriceCents: null, coveredByGiftId: row.id, updatedBy: user.id, updatedAt: now })
+    .where(and(eq(gifts.id, id), isNull(gifts.coveredByGiftId)))
+    .returning({ id: gifts.id })
+    .get();
+  if (!claimed) {
+    await db.delete(gifts).where(eq(gifts.id, row.id)).run();
+    fail(409, "You already have a private copy of this wish");
+  }
+  const copy: GiftWithRecipients = { ...row, recipientIds: gift.recipientIds, creatorPersonId: user.personId, ...NO_WISH, copyOfOwnerUserId: gift.wishOwnerUserId };
+  const label = await giftRecipientLabel(db, copy);
+  await db.batch([
+    logGiftActivity(db, user.id, "create", { ...copy, seasonId: null }, copiedSummary(copy.title, label)),
+    ...(copy.recipientIds.length ? [db.insert(giftRecipients).values(recipientRows(copy.id, copy.recipientIds))] : []),
+    ...(giverIds.length ? [db.insert(giftGivers).values(giverIds.map((personId) => ({ giftId: copy.id, personId })))] : []),
+  ]);
+  return c.json(toGift(copy, giverIds, user.id), 201);
+});
+
+/**
  * GET /stores: distinct store names, most used first. Unaffected by the surprise rule, except that
  * the viewer's own wishes never count, whatever the spouse has changed on them (phase 4: a store the
- * spouse set while buying one must not show up, or move up, in the owner's autocomplete).
+ * spouse set while buying one must not show up, or move up, in the owner's autocomplete), and
+ * neither do private copies of them (phase 5).
  */
 export async function listStores(db: Db, viewer: { id: number }): Promise<string[]> {
+  const conds: SQL[] = [sql`${gifts.store} <> ''`, sql`NOT ${isOwnWishSql(viewer.id)}`];
   const rows = await db
     .select({ store: gifts.store, n: sql<number>`count(*)` })
     .from(gifts)
-    .where(and(sql`${gifts.store} <> ''`, sql`NOT ${isOwnWishSql(viewer.id)}`))
+    .where(and(...conds))
     .groupBy(gifts.store)
     .orderBy(desc(sql`count(*)`), gifts.store)
     .all();
@@ -337,6 +447,6 @@ export async function loadHistory(c: import("hono").Context<AppEnv>) {
     season: toSeason(g.season),
     gifts: g.gifts
       .sort((a, b) => (a.gift.createdAt < b.gift.createdAt ? -1 : a.gift.createdAt > b.gift.createdAt ? 1 : a.gift.id - b.gift.id))
-      .map((r) => toGift(r.gift, givers.get(r.gift.id) ?? [])),
+      .map((r) => toGift(r.gift, givers.get(r.gift.id) ?? [], c.var.user.id)),
   }));
 }

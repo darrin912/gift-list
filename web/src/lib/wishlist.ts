@@ -1,6 +1,6 @@
 // Phase 4: My wishlist helpers. Names always come from data (GET /users display names),
 // never from hard-coded people.
-import type { Gift, Season, UserSummary, WishInput, WishItem } from "../api";
+import type { Gift, UserSummary, WishInput, WishItem } from "../api";
 import { centsToInput, isHttpUrl, parseDollars } from "./format";
 
 /** "Darrin" → "Darrin's". */
@@ -8,15 +8,36 @@ export function possessive(name: string): string {
   return `${name}’s`;
 }
 
+/** A user's display name from GET /users, or null if unknown or blank. */
+export function userName(userId: number | null | undefined, users: readonly UserSummary[]): string | null {
+  if (userId == null) return null;
+  return users.find((u) => u.id === userId)?.displayName?.trim() || null;
+}
+
 /** The display name of whoever's wishlist this gift came from, or null when it isn't a wishlist item. */
 export function wishOwnerName(gift: Pick<Gift, "isWishlistItem" | "createdBy">, users: readonly UserSummary[]): string | null {
   if (!gift.isWishlistItem) return null;
-  return users.find((u) => u.id === gift.createdBy)?.displayName?.trim() || null;
+  return userName(gift.createdBy, users);
 }
 
-/** "🎁 From Darrin's wishlist" (the emoji is added by the badge). */
+/** Phase 5: "🎁 Robin wished for this" (the emoji is added by the badge). */
 export function wishBadgeText(ownerName: string | null): string {
-  return ownerName ? `From ${possessive(ownerName)} wishlist` : "From their wishlist";
+  return `${ownerName ?? "Your partner"} wished for this`;
+}
+
+/** Phase 5: "📋 Copy of Robin's wish" on a private copy (the emoji is added by the badge). */
+export function copyBadgeText(ownerName: string | null): string {
+  return ownerName ? `Copy of ${possessive(ownerName)} wish` : "Copy of your partner’s wish";
+}
+
+/** Phase 5: the edit note on someone else's wish. */
+export function originalTitleNote(ownerName: string | null, originalTitle: string): string {
+  return `${ownerName ?? "Your partner"} still sees their original: “${originalTitle}”. Your changes are private.`;
+}
+
+/** Phase 5: the gift form's wish-mode banner (and Ideas quick-add for yourself). */
+export function wishModeBanner(others: string | null): string {
+  return `This goes on your wishlist. ${others ?? "Your partner"} can see it; you'll never see whether it's bought.`;
 }
 
 /** The other signed-in users' names ("Stephanie", "Stephanie & Sam"), or null if there are none yet. */
@@ -36,14 +57,9 @@ export function emptyWishlistText(others: string | null): string {
   return `Add things you'd love. ${who} ${who.includes("&") ? "see" : "sees"} them; you'll never see if they were bought.`;
 }
 
-/** Creating a gift for yourself alone: the form suggests My wishlist instead. */
+/** Creating a gift for yourself alone: the form switches to wish mode (phase 5). */
 export function isForSelfOnly(f: { isFamily: boolean; recipientIds: readonly number[] }, myPersonId: number | null | undefined): boolean {
   return myPersonId != null && !f.isFamily && f.recipientIds.length === 1 && f.recipientIds[0] === myPersonId;
-}
-
-/** Seasons a wish can be filed under: not archived and not past (the server enforces the same). */
-export function wishSeasons(seasons: readonly Season[], today: string): Season[] {
-  return seasons.filter((s) => !s.archived && !!s.date && s.date >= today);
 }
 
 /** Today in UTC (the server's surprise rule uses the UTC date). */
@@ -61,7 +77,6 @@ export interface WishForm {
   description: string;
   priority: 1 | 2 | 3;
   category: WishItem["category"];
-  seasonId: number | null;
 }
 
 export function wishFormFrom(w?: WishItem): WishForm {
@@ -74,7 +89,6 @@ export function wishFormFrom(w?: WishItem): WishForm {
     description: w?.description ?? "",
     priority: w?.priority ?? 2,
     category: w?.category ?? "main",
-    seasonId: w?.seasonId ?? null,
   };
 }
 
@@ -99,7 +113,6 @@ export function wishInputFrom(f: WishForm): { input: WishInput & { title: string
       priority: f.priority,
       category: f.category,
       estPriceCents: est,
-      seasonId: f.seasonId,
     },
   };
 }

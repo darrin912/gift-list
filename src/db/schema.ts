@@ -1,7 +1,7 @@
 // Drizzle schema. The source of truth for the database is migrations/*.sql
 // (applied with `wrangler d1 migrations apply`); keep this file in sync with them.
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 const nowIso = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
 
@@ -123,6 +123,17 @@ export const gifts = sqliteTable(
     isFamily: integer("is_family", { mode: "boolean" }).notNull().default(false),
     /** Phase 4: set when the owner removed this wishlist item from their list (soft withdraw). */
     withdrawnAt: text("withdrawn_at"),
+    /**
+     * Phase 5: on someone else's wish, the viewer's private copy of it (see migration 0008).
+     * Never shown to the wish's owner.
+     */
+    coveredByGiftId: integer("covered_by_gift_id").references((): AnySQLiteColumn => gifts.id, { onDelete: "set null" }),
+    /**
+     * Phase 5, internal (never in the API): on a private copy, the id of the wish it was copied
+     * from. Not a foreign key, so it outlives the original; keeps the copy out of the wish owner's
+     * /stores.
+     */
+    copyOfWishId: integer("copy_of_wish_id"),
     createdBy: integer("created_by").references(() => users.id),
     updatedBy: integer("updated_by").references(() => users.id),
     createdAt: text("created_at").notNull().default(nowIso),
@@ -131,6 +142,7 @@ export const gifts = sqliteTable(
   (t) => [
     index("gifts_season_id_idx").on(t.seasonId),
     index("gifts_price_watch_idx").on(t.watchPrice, t.lastCheckedAt),
+    index("gifts_covered_by_idx").on(t.coveredByGiftId),
   ],
 );
 

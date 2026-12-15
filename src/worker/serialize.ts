@@ -4,9 +4,18 @@ import { isWishlistItem } from "./rules";
 
 export type ApiPerson = PersonRow;
 export type ApiSeason = SeasonRow;
-export type ApiGift = Omit<GiftWithRecipients, "creatorPersonId"> & {
+export type ApiGift = Omit<
+  GiftWithRecipients,
+  "creatorPersonId" | "wishOwnerUserId" | "wishTitle" | "coveredByGiftId" | "copyOfWishId" | "copyOfOwnerUserId"
+> & {
   giverIds: number[];
   isWishlistItem: boolean;
+  /** Phase 5, non-owners only: the title in the owner's frozen wish (null: not a wish). */
+  wishOriginalTitle?: string | null;
+  /** Phase 5, non-owners only: the viewer's private copy of this wish. */
+  coveredByGiftId?: number | null;
+  /** Phase 5, non-owners only: on a private copy, the wish it copies and whose wish that is. */
+  copyOf?: { wishId: number; ownerUserId: number } | null;
 };
 
 /** What the owner sees of their own wishlist item. Only these fields, ever (docs/API.md Phase 4). */
@@ -59,8 +68,13 @@ export function toSeason(s: SeasonRow): ApiSeason {
   };
 }
 
-export function toGift(g: GiftWithRecipients, giverIds: number[]): ApiGift {
-  return {
+/**
+ * A gift as `viewerUserId` sees it. The phase 5 fields (wishOriginalTitle, coveredByGiftId, copyOf)
+ * are left out entirely for the wish's owner, on the wish and on any private copy of it. Ownership
+ * is fixed at creation, so whether they appear never depends on anything someone else does.
+ */
+export function toGift(g: GiftWithRecipients, giverIds: number[], viewerUserId: number): ApiGift {
+  const out: ApiGift = {
     id: g.id,
     seasonId: g.seasonId,
     recipientIds: g.isFamily ? [] : [...g.recipientIds].sort((a, b) => a - b),
@@ -92,6 +106,12 @@ export function toGift(g: GiftWithRecipients, giverIds: number[]): ApiGift {
     createdAt: g.createdAt,
     updatedAt: g.updatedAt,
   };
+  if (g.wishOwnerUserId !== viewerUserId && g.copyOfOwnerUserId !== viewerUserId) {
+    out.wishOriginalTitle = g.wishOwnerUserId != null ? g.wishTitle : null;
+    out.coveredByGiftId = g.coveredByGiftId ?? null;
+    out.copyOf = g.copyOfWishId != null && g.copyOfOwnerUserId != null ? { wishId: g.copyOfWishId, ownerUserId: g.copyOfOwnerUserId } : null;
+  }
+  return out;
 }
 
 /** The owner's view of their wish: only the wishes row (never the live gift). */

@@ -9,10 +9,21 @@ import type { ApiUser, Variables } from "./types";
 type Db = Variables["db"];
 
 /**
- * A gift row plus its recipients (sorted ascending; empty for family gifts) and the person linked
- * to its creator (for the wishlist definition, see rules.ts isWishlistItem).
+ * A gift row plus its recipients (sorted ascending; empty for family gifts), the person linked
+ * to its creator (for the wishlist definition, see rules.ts isWishlistItem), and (phase 5) the
+ * owner and frozen title of its wishes row, if it was created as someone's wish.
  */
-export type GiftWithRecipients = GiftRow & { recipientIds: number[]; creatorPersonId: number | null };
+export type GiftWithRecipients = GiftRow & {
+  recipientIds: number[];
+  creatorPersonId: number | null;
+  wishOwnerUserId: number | null;
+  wishTitle: string | null;
+  /** On a private copy: the owner of the wish it was copied from. */
+  copyOfOwnerUserId: number | null;
+};
+
+/** The wish facts of a gift that has none (a new gift that isn't a wish). */
+export const NO_WISH = { wishOwnerUserId: null, wishTitle: null, copyOfOwnerUserId: null } as const;
 
 export interface GiftWithSeason {
   gift: GiftWithRecipients;
@@ -24,6 +35,24 @@ const CHUNK = 90;
 
 /** The gift's recipient ids as a JSON array, computed in the same query as the gift. */
 const recipientIdsJson = sql<string>`(SELECT json_group_array(${giftRecipients.personId}) FROM ${giftRecipients} WHERE ${giftRecipients.giftId} = ${gifts.id})`;
+
+/** Phase 5: the owner of the gift's wishes row (null: not a wish), in the same query as the gift. */
+const wishOwnerSql = sql<number | null>`(SELECT ${wishes.ownerUserId} FROM ${wishes} WHERE ${wishes.giftId} = ${gifts.id} LIMIT 1)`;
+
+/** Phase 5: the title in the owner's frozen wish, in the same query as the gift. */
+const wishTitleSql = sql<string | null>`(SELECT ${wishes.title} FROM ${wishes} WHERE ${wishes.giftId} = ${gifts.id} LIMIT 1)`;
+
+/** Phase 5: on a private copy, the owner of the wish it was copied from. */
+const copyOfOwnerSql = sql<number | null>`(SELECT ${wishes.ownerUserId} FROM ${wishes} WHERE ${wishes.id} = ${gifts.copyOfWishId})`;
+
+/**
+ * SQL condition for non-owners' lists (phase 5): leaves out wishes the viewer has covered with a
+ * private copy. Covered gifts are never left out for the wish's owner, so nothing the viewer
+ * does changes what the owner sees.
+ */
+export function notCoveredSql(viewerUserId: number): SQL {
+  return sql`(${gifts.coveredByGiftId} IS NULL OR EXISTS (SELECT 1 FROM ${wishes} WHERE ${wishes.giftId} = ${gifts.id} AND ${wishes.ownerUserId} = ${viewerUserId}))`;
+}
 
 /** The person linked to the gift's creator, computed in the same query as the gift. */
 const creatorPersonIdSql = sql<number | null>`(SELECT ${users.personId} FROM ${users} WHERE ${users.id} = ${gifts.createdBy})`;
@@ -65,14 +94,29 @@ export async function loadVisibleGifts(
   where?: SQL,
 ): Promise<GiftWithSeason[]> {
   const rows = await db
-    .select({ gift: gifts, season: seasons, recipientIds: recipientIdsJson, creatorPersonId: creatorPersonIdSql })
+    .select({
+      gift: gifts,
+      season: seasons,
+      recipientIds: recipientIdsJson,
+      creatorPersonId: creatorPersonIdSql,
+      wishOwnerUserId: wishOwnerSql,
+      wishTitle: wishTitleSql,
+      copyOfOwnerUserId: copyOfOwnerSql,
+    })
     .from(gifts)
     .leftJoin(seasons, eq(seasons.id, gifts.seasonId))
     .where(where)
     .all();
   const out: GiftWithSeason[] = [];
   for (const r of rows) {
-    const gift = { ...r.gift, recipientIds: parseRecipientIds(r.recipientIds), creatorPersonId: r.creatorPersonId ?? null };
+    const gift: GiftWithRecipients = {
+      ...r.gift,
+      recipientIds: parseRecipientIds(r.recipientIds),
+      creatorPersonId: r.creatorPersonId ?? null,
+      wishOwnerUserId: r.wishOwnerUserId ?? null,
+      wishTitle: r.wishTitle ?? null,
+      copyOfOwnerUserId: r.copyOfOwnerUserId ?? null,
+    };
     if (!isGiftHidden(gift, r.season, viewer.personId, today)) out.push({ gift, season: r.season });
   }
   return out;
@@ -110,9 +154,13 @@ export async function getOwnWish(db: Db, viewer: ApiUser, today: string, id: num
   return row;
 }
 
-/** SQL condition: the gift is one of `userId`'s own wishes (fixed at creation; used by /stores). */
+/**
+ * SQL condition: the gift is one of `userId`'s own wishes, or (phase 5) someone's private copy of
+ * one. Both are fixed at creation (a wish's id is its gift's id at creation and outlives the gift);
+ * used by /stores.
+ */
 export function isOwnWishSql(userId: number): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${wishes} WHERE ${wishes.giftId} = ${gifts.id} AND ${wishes.ownerUserId} = ${userId})`;
+  return sql`EXISTS (SELECT 1 FROM ${wishes} WHERE (${wishes.giftId} = ${gifts.id} OR ${wishes.id} = ${gifts.copyOfWishId}) AND ${wishes.ownerUserId} = ${userId})`;
 }
 
 /**

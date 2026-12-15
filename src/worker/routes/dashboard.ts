@@ -1,7 +1,7 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { gifts, people, personBudgets, seasons, type GiftStatus, type SeasonRow } from "../../db/schema";
-import { loadVisibleGifts, type GiftWithRecipients } from "../gift-access";
+import { loadVisibleGifts, notCoveredSql, type GiftWithRecipients } from "../gift-access";
 import { notFound, parseQuery } from "../http";
 import {
   emptyStatusCounts,
@@ -103,7 +103,8 @@ export async function buildDashboard(
   season: SeasonRow,
 ): Promise<Dashboard> {
   const [visible, allPeople, budgets] = await Promise.all([
-    loadVisibleGifts(db, viewer, today, eq(gifts.seasonId, season.id)),
+    // Phase 5: wishes the viewer covered with a private copy are left out (the copy counts instead).
+    loadVisibleGifts(db, viewer, today, and(eq(gifts.seasonId, season.id), notCoveredSql(viewer.id))),
     db.select().from(people).orderBy(asc(people.sortOrder), sql`${people.name} COLLATE NOCASE`, asc(people.id)).all(),
     db.select().from(personBudgets).where(eq(personBudgets.seasonId, season.id)).all(),
   ]);

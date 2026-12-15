@@ -350,3 +350,11 @@ The user's rule: **adding an idea for yourself and adding to your wishlist are t
 ## Migration 0008
 - `gifts.covered_by_gift_id` (nullable, `ON DELETE SET NULL` semantics; implement in the app if SQLite FK changes are awkward).
 - Backfill `wishes` rows for existing gifts created by a user for exactly themselves (not family) that have no wish row, **only when** `updated_by = created_by` and `status = 'idea'`. Anything else stays hidden, since its current fields may hold someone else's private changes.
+
+## Clarifications (as implemented)
+- `POST /gifts` for exactly yourself is detected on the raw body (`recipientIds = [your personId]`, `isFamily` absent or false). Only the wish fields are read and validated, exactly as by `POST /wishlist`; every other field, valid or not, is ignored.
+- `wishOriginalTitle`, `coveredByGiftId` and `copyOf` are **left out entirely** (not null) on the wish owner's own wishes and on any private copy of them; whether they appear depends only on who created the wish, never on anyone's later actions. For everyone else they are present (null when not applicable).
+- `Gift.copyOf: { wishId, ownerUserId } | null` (non-owners only) marks a private copy, for the "📋 Copy of <Name>'s wish" tag. It's backed by an internal column `gifts.copy_of_wish_id` (not a foreign key, so it outlives the original), which also keeps copies out of the wish owner's `GET /stores`, like their own wishes.
+- `POST /gifts/:id/private-copy`: 404 if the gift is hidden from you, 400 if it isn't someone else's wish (including a copy), 409 if already covered. The copy's activity row is logged with no season so it stays hidden from the wish's owner.
+- Covered wishes are also left out of `GET /dashboard` for the viewer who covered them (the copy counts instead). They're never left out for the wish's owner.
+- Migration 0008 also sets `wished = 1` on the gifts it backfills, so other users see them tagged like any other wish.

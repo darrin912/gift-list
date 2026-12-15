@@ -1,6 +1,7 @@
 // Phase 4: My wishlist. The owner must never learn anything about the planning or purchase state
 // of their own wishlist items: /wishlist responses, status codes, ordering and errors are the same
 // whatever the spouse does within the contract, and every other route keeps the items hidden.
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { addDays, todayUtc } from "../src/worker/rules";
 import { call, makeUser } from "./helpers";
@@ -19,9 +20,18 @@ async function setup() {
   const past = await season("Past", addDays(today, -200));
   const archived = await season("Old", addDays(today, 10), { archived: true });
   const kid = (await call("/people", { method: "POST", cookie: spouse.cookie, body: { name: `Kid${n}`, kind: "kid" } })).body;
-  const wish = async (body: Record<string, unknown>) => {
+  // Phase 5: POST /wishlist no longer takes seasonId. Wishes from before then may have an
+  // owner-chosen season, so `seasonId` here sets one directly (on the wish and the gift).
+  const wish = async ({ seasonId, ...body }: Record<string, unknown>) => {
     const res = await call("/wishlist", { method: "POST", cookie: owner.cookie, body });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
+    if (seasonId != null) {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE wishes SET season_id = ? WHERE id = ?").bind(seasonId, res.body.id),
+        env.DB.prepare("UPDATE gifts SET season_id = ? WHERE id = ?").bind(seasonId, res.body.id),
+      ]);
+      return (await call("/wishlist", { cookie: owner.cookie })).body.find((w: any) => w.id === res.body.id);
+    }
     return res.body;
   };
   const patchGift = async (id: number, body: Record<string, unknown>) => {
@@ -84,7 +94,7 @@ describe("wishlist: the owner's routes", () => {
     expect(list[0]).toEqual(b);
   });
 
-  it("validates: only WishItem fields, seasons must be upcoming", async () => {
+  it("validates: only WishItem fields, and no seasonId (phase 5)", async () => {
     const { owner, past, archived, s1, wish } = await setup();
     for (const body of [
       {},
@@ -95,15 +105,18 @@ describe("wishlist: the owner's routes", () => {
       { title: "x", seasonId: past.id },
       { title: "x", seasonId: archived.id },
       { title: "x", seasonId: 99999999 },
+      { title: "x", seasonId: s1.id },
+      { title: "x", seasonId: null },
       { title: "x", priority: 7 },
     ]) {
       const res = await call("/wishlist", { method: "POST", cookie: owner.cookie, body });
       expect(res.status, JSON.stringify(body)).toBe(400);
     }
-    const w = await wish({ title: "Ok", seasonId: s1.id });
-    expect(w.seasonId).toBe(s1.id);
+    const w = await wish({ title: "Ok" });
+    expect(w.seasonId).toBe(null);
     expect((await call(`/wishlist/${w.id}`, { method: "PATCH", cookie: owner.cookie, body: { status: "idea" } })).status).toBe(400);
     expect((await call(`/wishlist/${w.id}`, { method: "PATCH", cookie: owner.cookie, body: { seasonId: past.id } })).status).toBe(400);
+    expect((await call(`/wishlist/${w.id}`, { method: "PATCH", cookie: owner.cookie, body: { seasonId: s1.id } })).status).toBe(400);
   });
 
   it("only reaches the owner's own, non-withdrawn wishes (404 otherwise)", async () => {
@@ -157,7 +170,9 @@ describe("wishlist: hidden from the owner everywhere else", () => {
     const { owner, spouse, kid } = await setup();
     const res = await call("/gifts", { method: "POST", cookie: owner.cookie, body: { title: "Headphones", recipientIds: [owner.personId] } });
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ wished: true, isWishlistItem: true, withdrawnAt: null });
+    // Phase 5: the answer is a WishItem, as from POST /wishlist.
+    expect(res.body).toMatchObject({ title: "Headphones", seasonId: null });
+    expect(res.body).not.toHaveProperty("status");
     expect((await call("/wishlist", { cookie: owner.cookie })).body.map((w: any) => w.id)).toEqual([res.body.id]);
     // Shared and family gifts are never wishlist items.
     const shared = (
@@ -168,7 +183,7 @@ describe("wishlist: hidden from the owner everywhere else", () => {
     expect(fam.isWishlistItem).toBe(false);
     expect((await call("/wishlist", { cookie: owner.cookie })).body).toHaveLength(1);
     const forSpouse = (await call("/gifts", { cookie: spouse.cookie })).body.find((g: any) => g.id === res.body.id);
-    expect(forSpouse).toMatchObject({ isWishlistItem: true, createdBy: owner.userId });
+    expect(forSpouse).toMatchObject({ isWishlistItem: true, createdBy: owner.userId, wished: true, withdrawnAt: null, status: "idea" });
   });
 });
 
@@ -231,18 +246,19 @@ describe("wishlist: nothing the spouse does leaks to the owner", () => {
     await same("PATCH", { seasonId: past.id });
     await same("PATCH", { status: "idea" });
     await same("PATCH", { title: "" });
-    // A real edit, including a season move (the owner's choice is what they see back).
-    const [p1] = await same("PATCH", { title: "Renamed", seasonId: s2.id, priority: 1 });
+    await same("PATCH", { seasonId: s2.id }); // phase 5: the season can't be changed
+    // A real edit.
+    const [p1] = await same("PATCH", { title: "Renamed", priority: 1 });
     expect(p1.status).toBe(200);
-    expect(p1.body).toMatchObject({ title: "Renamed", seasonId: s2.id, priority: 1, estPriceCents: 5000 });
+    expect(p1.body).toMatchObject({ title: "Renamed", seasonId: null, priority: 1, estPriceCents: 5000 });
     await same("PATCH", {}); // no-op
     const list = (await call("/wishlist", { cookie: owner.cookie })).body;
     expect(list.map((w: any) => w.id)).toEqual([bought.id, untouched.id]);
     expect(norm(list[0])).toEqual(norm(list[1]));
-    // The bought gift kept the spouse's season; the untouched one followed the owner.
+    // The bought gift kept the spouse's season; the owner's edits reached both gifts.
     const spouseView = async (id: number) => (await call(`/gifts/${id}`, { cookie: spouse.cookie })).body;
     expect((await spouseView(bought.id)).seasonId).toBe(s1.id);
-    expect((await spouseView(untouched.id)).seasonId).toBe(s2.id);
+    expect((await spouseView(untouched.id)).seasonId).toBe(null);
     expect((await spouseView(bought.id)).title).toBe("Renamed");
 
     // DELETE always soft-withdraws, whatever the status.

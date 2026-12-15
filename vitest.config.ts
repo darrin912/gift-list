@@ -10,7 +10,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations },
           // A separate, empty database for testing migrations against pre-existing data.
-          d1Databases: ["MIGRATION_DB"],
+          d1Databases: ["MIGRATION_DB", "MIGRATION_DB_8"],
         },
       }),
     ],

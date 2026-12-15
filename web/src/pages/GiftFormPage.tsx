@@ -1,13 +1,13 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, type Gift, type GiftCategory, type GiftInput, type GiftStatus } from "../api";
+import { api, ApiError, type Gift, type GiftCategory, type GiftInput, type GiftStatus, type WishInput } from "../api";
 import { ALL_STATUSES, CATEGORIES, CATEGORY_LABEL, centsToInput, formatCents, isGiverOnly, isHttpUrl, parseDollars, STATUS_LABEL } from "../lib/format";
 import { looksLikeUrl, mergePreview } from "../lib/lists";
 import { timeAgo } from "../lib/activity";
 import { canCheckSimilar, groupSeasons, priceWatchInfo, similarHint, similarHintText } from "../lib/phase3";
 import { qk, useDebounced, useInvalidateGifts, useMe, usePeople, usePeopleMap, useStores, useUsers } from "../lib/queries";
-import { isForSelfOnly, possessive, wishOwnerName } from "../lib/wishlist";
+import { isForSelfOnly, originalTitleNote, otherUsersLabel, possessive, userName, wishModeBanner, wishOwnerName } from "../lib/wishlist";
 import { WishlistBadges } from "../components/GiftCard";
 import { useSeason } from "../lib/season";
 import { forFromParams, forStateError, giftRecipientIds, recipientLabel, splitHint, toggleFamily, toggleRecipient, type ForState } from "../lib/recipients";
@@ -70,6 +70,7 @@ const PRIORITIES: { v: 1 | 2 | 3; label: string }[] = [
 
 function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void }) {
   const [sp] = useSearchParams();
+  const navigate = useNavigate();
   const { seasons, seasonId: currentSeasonId } = useSeason();
   const people = usePeople();
   const stores = useStores();
@@ -134,6 +135,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
     autofill.mutate(u);
   };
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
+  const qc = useQueryClient();
 
   const map = usePeopleMap();
   const active = (people.data ?? []).filter((p) => !p.archived || f.recipientIds.includes(p.id) || f.giverIds.includes(p.id));
@@ -147,9 +149,14 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
   const split = splitHint(priceForHint, f.recipientIds);
   const parents = active.filter((p) => p.kind === "parent");
   const parentIds = parents.map((p) => p.id);
-  // Phase 4: a new gift for yourself alone becomes one of your wishlist items.
+  // Phase 5 "wish mode": a new gift for yourself alone is a wish. Only the wish fields show, and
+  // saving adds it to your wishlist (POST /wishlist).
   const selfOnly = isNew && isForSelfOnly(f, me.data?.personId);
   const wishOwner = gift ? wishOwnerName(gift, users.data ?? []) : null;
+  // Someone else's wish (the server only sends wishOriginalTitle to people who aren't its owner).
+  const originalTitle = gift?.wishOriginalTitle ?? null;
+  const originalOwner = gift ? userName(gift.createdBy, users.data ?? []) : null;
+  const others = otherUsersLabel(users.data ?? [], me.data?.id);
   const bothParents = parentIds.length === 2 && parentIds.every((id) => f.giverIds.includes(id)) && f.giverIds.length === 2;
 
   const save = useMutation({
@@ -158,6 +165,21 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
     onSuccess: () => {
       invalidate();
       onDone();
+    },
+  });
+  const saveWish = useMutation({
+    mutationFn: (input: WishInput & { title: string }) => api.wishlist.create(input),
+    onSuccess: () => {
+      invalidate();
+      onDone();
+    },
+  });
+  const privateCopy = useMutation({
+    mutationFn: () => api.gifts.privateCopy(gift!.id),
+    onSuccess: (copy) => {
+      invalidate();
+      qc.setQueryData(qk.gift(copy.id), copy);
+      navigate(`/gifts/${copy.id}`, { replace: true });
     },
   });
   const del = useMutation({
@@ -176,6 +198,25 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
     if (!f.title.trim()) return setFormError("Add a title.");
     const forErr = forStateError(f);
     if (forErr) return setFormError(forErr);
+    if (selfOnly) {
+      if (Number.isNaN(est)) return setFormError("Enter the price in dollars, like 24.99.");
+      for (const [label, v] of [
+        ["Link", f.url],
+        ["Image URL", f.imageUrl],
+      ] as const) {
+        if (v.trim() && !isHttpUrl(v.trim())) return setFormError(`${label} must start with http:// or https://.`);
+      }
+      // Only the wish fields; nothing about planning or buying.
+      return saveWish.mutate({
+        title: f.title.trim(),
+        url: f.url.trim(),
+        imageUrl: f.imageUrl.trim(),
+        description: f.description,
+        category: f.category,
+        priority: f.priority,
+        estPriceCents: est,
+      });
+    }
     if (Number.isNaN(est) || Number.isNaN(actual)) return setFormError("Enter prices in dollars, like 24.99.");
     for (const [label, v] of [
       ["Link", f.url],
@@ -191,7 +232,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
       seasonId: f.seasonId,
       category: f.category,
       status: f.status,
-      wished: f.wished || selfOnly,
+      wished: f.wished,
       priority: f.priority,
       estPriceCents: est,
       actualPriceCents: actual,
@@ -213,7 +254,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
 
   return (
     <Sheet
-      title={isNew ? "Add gift" : "Edit gift"}
+      title={selfOnly ? "Add wish" : isNew ? "Add gift" : "Edit gift"}
       onClose={onDone}
       footer={
         <div className="flex gap-3">
@@ -228,8 +269,8 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
               <IconTrash size={20} />
             </button>
           )}
-          <button type="submit" form="gift-form" className="btn-primary flex-1" disabled={save.isPending}>
-            {save.isPending ? "Saving…" : isNew ? "Add gift" : "Save changes"}
+          <button type="submit" form="gift-form" className="btn-primary flex-1" disabled={save.isPending || saveWish.isPending}>
+            {save.isPending || saveWish.isPending ? "Saving…" : selfOnly ? "Add to my wishlist" : isNew ? "Add gift" : "Save changes"}
           </button>
         </div>
       }
@@ -243,6 +284,39 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
                 ? `${wishOwner ?? "They"} took this off their list. If it's already bought, you might return it.`
                 : `${wishOwner ? `${possessive(wishOwner)} own idea` : "Their own idea"}. They never see what you do with it.`}
             </p>
+          </div>
+        )}
+        {gift && originalTitle != null && (
+          <div className="rounded-2xl border border-line bg-surface-2 px-4 py-3" role="note" aria-label="About this wish">
+            <p className="text-[14px] leading-snug text-ink">{originalTitleNote(originalOwner, originalTitle)}</p>
+            {gift.coveredByGiftId != null ? (
+              <Link
+                to={`/gifts/${gift.coveredByGiftId}`}
+                replace
+                className="mt-2 inline-flex min-h-[44px] items-center gap-1 font-semibold text-pine underline decoration-2 underline-offset-4"
+              >
+                Covered by your copy →
+              </Link>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="mt-1 inline-flex min-h-[44px] items-center font-semibold text-pine underline decoration-2 underline-offset-4 disabled:opacity-60"
+                  disabled={privateCopy.isPending}
+                  onClick={() => privateCopy.mutate()}
+                >
+                  {privateCopy.isPending ? "Making a copy…" : "Make a private copy"}
+                </button>
+                <p className="text-[13px] text-muted">Plan with your own copy; this one goes back to being just their idea.</p>
+                <ErrorNote error={privateCopy.error} />
+              </>
+            )}
+          </div>
+        )}
+        {gift?.copyOf && (
+          <div className="rounded-2xl bg-surface-2 px-4 py-3">
+            <WishlistBadges gift={gift} />
+            <p className="mt-1.5 text-[14px] leading-snug text-ink">Your private copy. Changes here are yours alone.</p>
           </div>
         )}
         <Field label="What is it?" htmlFor="title">
@@ -306,7 +380,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
           ) : (
             <p className="mt-1.5 text-[13px] text-muted">Paste a link and we'll try to fill in the title, picture, price, and store (only the empty ones).</p>
           )}
-          {isHttpUrl(f.url.trim()) && (
+          {!selfOnly && isHttpUrl(f.url.trim()) && (
             <div className="card mt-3 px-4">
               <Toggle checked={f.watchPrice} onChange={(v) => set("watchPrice", v)} label="Watch price" hint="We check this link once a day and flag drops." />
               {gift?.url && <PriceCheck gift={gift} linkChanged={f.url.trim() !== gift.url} />}
@@ -349,7 +423,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
                 )}
               </>
             ) : selfOnly ? (
-              "This is for you, so it goes on your wishlist."
+              "Just for you: it's a wish."
             ) : (
               "Pick one or more people, or the whole family."
             )}
@@ -357,18 +431,13 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
           {selfOnly && (
             <p className="mt-2 rounded-xl bg-gold-soft px-3 py-2 text-[14px] leading-snug text-ink" role="note">
               <span aria-hidden="true">🎁 </span>
-              Something you'd like yourself?{" "}
-              <Link
-                to={`/wishlist${f.title.trim() ? `?title=${encodeURIComponent(f.title.trim())}` : ""}`}
-                className="font-semibold text-pine underline decoration-2 underline-offset-4"
-              >
-                Add to My wishlist instead
-              </Link>
-              . It's the simpler way: you'll never see if it was bought.
+              {wishModeBanner(others)}
             </p>
           )}
         </fieldset>
 
+        {!selfOnly && (
+          <>
         <div>
           <Field label="Season" htmlFor="season">
             <select id="season" className="field" value={f.seasonId ?? "none"} onChange={(e) => set("seasonId", e.target.value === "none" ? null : Number(e.target.value))}>
@@ -426,6 +495,9 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
           </div>
         </fieldset>
 
+          </>
+        )}
+
         <fieldset>
           <legend className="label">Category</legend>
           <div className="flex flex-wrap gap-2">
@@ -439,7 +511,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
         </fieldset>
 
         <div className="card divide-y divide-line px-4">
-          <Toggle checked={f.wished} onChange={(v) => set("wished", v)} label="Wished for" hint="They asked for this one" />
+          {!selfOnly && <Toggle checked={f.wished} onChange={(v) => set("wished", v)} label="Wished for" hint="They asked for this one" />}
           <div className="flex min-h-[56px] items-center justify-between gap-3">
             <span className="font-semibold">Priority</span>
             <div className="flex gap-1 rounded-xl bg-surface-2 p-1">
@@ -458,23 +530,31 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        {selfOnly ? (
           <Field label="Estimated price" htmlFor="est">
             <Money id="est" value={f.est} onChange={(v) => set("est", v)} />
           </Field>
-          <Field label="Actual price" htmlFor="actual">
-            <Money id="actual" value={f.actual} onChange={(v) => set("actual", v)} />
-          </Field>
-        </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Estimated price" htmlFor="est">
+                <Money id="est" value={f.est} onChange={(v) => set("est", v)} />
+              </Field>
+              <Field label="Actual price" htmlFor="actual">
+                <Money id="actual" value={f.actual} onChange={(v) => set("actual", v)} />
+              </Field>
+            </div>
 
-        <Field label="Store" htmlFor="store">
-          <input id="store" className="field" list="store-list" value={f.store} onChange={(e) => set("store", e.target.value)} placeholder="Target, Amazon…" autoComplete="off" />
-          <datalist id="store-list">
-            {(stores.data ?? []).map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
-        </Field>
+            <Field label="Store" htmlFor="store">
+              <input id="store" className="field" list="store-list" value={f.store} onChange={(e) => set("store", e.target.value)} placeholder="Target, Amazon…" autoComplete="off" />
+              <datalist id="store-list">
+                {(stores.data ?? []).map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </Field>
+          </>
+        )}
 
         <Field label="Image URL" htmlFor="img">
           <input
@@ -500,18 +580,22 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
           )}
         </Field>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Order number" htmlFor="order">
-            <input id="order" className="field" value={f.orderNumber} onChange={(e) => set("orderNumber", e.target.value)} autoComplete="off" />
-          </Field>
-          <Field label="Return by" htmlFor="ret">
-            <input id="ret" className="field" type="date" value={f.returnBy} onChange={(e) => set("returnBy", e.target.value)} />
-          </Field>
-        </div>
+        {!selfOnly && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Order number" htmlFor="order">
+                <input id="order" className="field" value={f.orderNumber} onChange={(e) => set("orderNumber", e.target.value)} autoComplete="off" />
+              </Field>
+              <Field label="Return by" htmlFor="ret">
+                <input id="ret" className="field" type="date" value={f.returnBy} onChange={(e) => set("returnBy", e.target.value)} />
+              </Field>
+            </div>
 
-        <Field label="Tracking link" htmlFor="track">
-          <input id="track" className="field" type="url" inputMode="url" value={f.trackingUrl} onChange={(e) => set("trackingUrl", e.target.value)} placeholder="https://" />
-        </Field>
+            <Field label="Tracking link" htmlFor="track">
+              <input id="track" className="field" type="url" inputMode="url" value={f.trackingUrl} onChange={(e) => set("trackingUrl", e.target.value)} placeholder="https://" />
+            </Field>
+          </>
+        )}
 
         <Field label="Notes" htmlFor="desc">
           <textarea id="desc" className="field min-h-[96px]" value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Color, size, where to hide it…" />
@@ -519,7 +603,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
         </Field>
 
         {formError && <p role="alert" className="rounded-xl bg-berry-soft px-4 py-3 text-[15px] font-medium text-berry">{formError}</p>}
-        <ErrorNote error={save.error || del.error} />
+        <ErrorNote error={save.error || saveWish.error || del.error} />
         {/* Lets Enter submit from text inputs on phones. */}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
       </form>

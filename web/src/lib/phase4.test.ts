@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Season, UserSummary, WishItem } from "../api";
+import type { UserSummary, WishItem } from "../api";
 import { giftQueryString } from "../api";
 import {
   emptyWishlistText,
@@ -12,7 +12,6 @@ import {
   wishFormFrom,
   wishInputFrom,
   wishOwnerName,
-  wishSeasons,
 } from "./wishlist";
 
 const users: UserSummary[] = [
@@ -39,8 +38,9 @@ describe("wishlist helpers", () => {
     expect(wishOwnerName({ isWishlistItem: true, createdBy: 2 }, users)).toBe("Robin");
     expect(wishOwnerName({ isWishlistItem: false, createdBy: 2 }, users)).toBeNull();
     expect(wishOwnerName({ isWishlistItem: true, createdBy: 99 }, users)).toBeNull();
-    expect(wishBadgeText("Robin")).toBe("From Robin’s wishlist");
-    expect(wishBadgeText(null)).toBe("From their wishlist");
+    // Phase 5 wording.
+    expect(wishBadgeText("Robin")).toBe("Robin wished for this");
+    expect(wishBadgeText(null)).toBe("Your partner wished for this");
   });
 
   it("names the other users for the confirm and empty-state copy", () => {
@@ -60,22 +60,17 @@ describe("wishlist helpers", () => {
     expect(isForSelfOnly({ isFamily: false, recipientIds: [10] }, null)).toBe(false);
   });
 
-  it("offers only upcoming, unarchived seasons", () => {
-    const s = (id: number, date: string, archived = false) => ({ id, date, archived }) as Season;
-    expect(wishSeasons([s(1, "2026-12-25"), s(2, "2025-12-25"), s(3, "2027-01-01", true), s(4, "2026-11-16")], "2026-11-16").map((x) => x.id)).toEqual([1, 4]);
-  });
-
   it("builds and validates the request, sending only changes on edit", () => {
     const f = wishFormFrom(wish);
     expect(f.est).toBe("15");
     const r = wishInputFrom({ ...f, title: " Wool socks ", est: "12" });
-    expect(r).toEqual({ input: expect.objectContaining({ title: "Wool socks", estPriceCents: 1200, seasonId: null }) });
+    expect(r).toEqual({ input: expect.objectContaining({ title: "Wool socks", estPriceCents: 1200 }) });
     if ("input" in r) expect(wishChanges(wish, r.input)).toEqual({ title: "Wool socks", estPriceCents: 1200 });
     expect(wishInputFrom({ ...f, title: "  " })).toEqual({ error: "What would you love?" });
     expect(wishInputFrom({ ...f, est: "abc" })).toHaveProperty("error");
     expect(wishInputFrom({ ...f, url: "javascript:alert(1)" })).toHaveProperty("error");
     // Nothing about planning or buying is ever sent.
-    if ("input" in r) expect(Object.keys(r.input).sort()).toEqual(["category", "description", "estPriceCents", "imageUrl", "priority", "seasonId", "title", "url"]);
+    if ("input" in r) expect(Object.keys(r.input).sort()).toEqual(["category", "description", "estPriceCents", "imageUrl", "priority", "title", "url"]);
   });
 
   it("formats links and the gift filter", () => {

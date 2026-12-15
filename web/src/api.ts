@@ -88,11 +88,18 @@ export interface Gift {
   isWishlistItem?: boolean;
   /** Phase 4: when the owner removed it from their wishlist ("No longer wanted"). */
   withdrawnAt?: string | null;
+  // Phase 5 (never sent to the wish's owner; missing = null).
+  /** The title the wish's owner still sees (null: not a wish). */
+  wishOriginalTitle?: string | null;
+  /** Your private copy of this wish, if you made one. */
+  coveredByGiftId?: number | null;
+  /** On a private copy: the wish it copies and whose wish that is. */
+  copyOf?: { wishId: number; ownerUserId: number } | null;
 }
 export type GiftInput = Partial<
   Omit<
     Gift,
-    "id" | "createdBy" | "updatedBy" | "createdAt" | "updatedAt" | "lastSeenPriceCents" | "lowestSeenPriceCents" | "lastCheckedAt" | "priceDroppedAt" | "isWishlistItem" | "withdrawnAt"
+    "id" | "createdBy" | "updatedBy" | "createdAt" | "updatedAt" | "lastSeenPriceCents" | "lowestSeenPriceCents" | "lastCheckedAt" | "priceDroppedAt" | "isWishlistItem" | "withdrawnAt" | "wishOriginalTitle" | "coveredByGiftId" | "copyOf"
   >
 >;
 
@@ -108,6 +115,8 @@ export interface GiftFilters {
   wished?: boolean;
   /** Phase 4: only wishlist items. */
   wishlist?: boolean;
+  /** Phase 5: also include wishes you've covered with a private copy. */
+  includeCovered?: boolean;
   q?: string;
 }
 
@@ -174,12 +183,13 @@ export interface WishItem {
   category: GiftCategory;
   priority: 1 | 2 | 3;
   estPriceCents: number | null;
-  /** null = no particular occasion (the ideas inbox). */
+  /** null = no particular occasion (the ideas inbox). Read-only: set by older versions only. */
   seasonId: number | null;
   createdAt: string;
   updatedAt: string;
 }
-export type WishInput = Partial<Omit<WishItem, "id" | "createdAt" | "updatedAt">>;
+/** Phase 5: a wish's season can't be set; new wishes always go to the ideas inbox. */
+export type WishInput = Partial<Omit<WishItem, "id" | "createdAt" | "updatedAt" | "seasonId">>;
 
 /** GET /users: the signed-in users' display names (no emails). */
 export interface UserSummary {
@@ -366,6 +376,7 @@ export function giftQueryString(f: GiftFilters): string {
   if (f.giverId !== undefined) p.set("giverId", String(f.giverId));
   if (f.wished) p.set("wished", "1");
   if (f.wishlist) p.set("wishlist", "1");
+  if (f.includeCovered) p.set("includeCovered", "1");
   if (f.q && f.q.trim()) p.set("q", f.q.trim());
   const s = p.toString();
   return s ? `?${s}` : "";
@@ -428,6 +439,8 @@ export const api = {
     similar: (opts: { recipientIds: number[]; title: string; excludeId?: number; seasonId?: number | null }) =>
       request<unknown>("GET", `/gifts/similar${similarQueryString(opts)}`).then((d) => unwrap<SimilarGift[]>(d, "similar")),
     checkPrice: (id: number) => request<unknown>("POST", `/gifts/${id}/check-price`).then((d) => unwrap<Gift>(d, "gift")),
+    /** Phase 5: your own copy of someone else's wish, to plan with privately. */
+    privateCopy: (id: number) => request<unknown>("POST", `/gifts/${id}/private-copy`).then((d) => unwrap<Gift>(d, "gift")),
   },
   wishlist: {
     list: () => request<unknown>("GET", "/wishlist").then((d) => unwrap<WishItem[]>(d, "wishlist")),

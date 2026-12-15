@@ -182,6 +182,8 @@ export const giftQuery = z.object({
   wished: z.enum(["0", "1"]).optional(),
   /** Phase 4: "1" = only wishlist items (someone's own wishes). */
   wishlist: z.enum(["0", "1"]).optional(),
+  /** Phase 5: "1" = also include wishes the viewer has covered with a private copy. */
+  includeCovered: z.enum(["0", "1"]).optional(),
   q: z.string().trim().max(200).optional(),
 });
 
@@ -210,7 +212,12 @@ export const importBody = z.object({
 
 // ---------------------------------------------------------------- phase 4: my wishlist
 
-/** Only the WishItem fields; anything else (status, store, givers, ...) is rejected, not ignored. */
+/**
+ * Only the WishItem fields a wish's owner can set; anything else (status, store, givers, ...) is
+ * rejected, not ignored. Phase 5: no seasonId either (new wishes always go to the inbox).
+ */
+export const WISH_INPUT_FIELDS = ["title", "description", "url", "imageUrl", "category", "priority", "estPriceCents"] as const;
+
 const wishFields = {
   title: giftFields.title,
   description: giftFields.description,
@@ -219,7 +226,6 @@ const wishFields = {
   category: giftFields.category,
   priority: giftFields.priority,
   estPriceCents: giftFields.estPriceCents,
-  seasonId: giftFields.seasonId,
 };
 
 export const wishCreate = z.strictObject({
@@ -230,7 +236,6 @@ export const wishCreate = z.strictObject({
   category: wishFields.category.default("main"),
   priority: wishFields.priority.default(2),
   estPriceCents: wishFields.estPriceCents.default(null),
-  seasonId: wishFields.seasonId.default(null),
 });
 
 export const wishPatch = z.strictObject(wishFields).partial();
