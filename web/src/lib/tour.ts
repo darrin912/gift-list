@@ -72,7 +72,7 @@ export function buildTourSteps({ me, other }: TourNames): TourStep[] {
       route: "/lists",
       target: "wishlist-tile",
       title: "My wishlist",
-      body: `Add things you'd love. ${cap(other)} ${sees(other)} them; you'll never see whether they were bought.`,
+      body: `Add things you'd love. ${cap(other)} ${sees(other)} them. You won't see whether they were bought until after the holiday.`,
     },
     {
       id: "people",

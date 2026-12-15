@@ -23,8 +23,8 @@ describe("phase 5 wording (names from GET /users, never hard-coded)", () => {
   });
 
   it("shows the wish-mode banner with the other users' names", () => {
-    expect(wishModeBanner(otherUsersLabel(users, 1))).toBe("This goes on your wishlist. Robin can see it; you'll never see whether it's bought.");
-    expect(wishModeBanner(null)).toBe("This goes on your wishlist. Your partner can see it; you'll never see whether it's bought.");
+    expect(wishModeBanner(otherUsersLabel(users, 1))).toBe("This goes on your wishlist. Robin can see it. You won't see whether it's bought until after the holiday.");
+    expect(wishModeBanner(null)).toBe("This goes on your wishlist. Your partner can see it. You won't see whether it's bought until after the holiday.");
   });
 
   it("asks for covered wishes only when told to", () => {

@@ -48,7 +48,7 @@ describe("wishlist helpers", () => {
     expect(otherUsersLabel([...users, { id: 3, displayName: "Sam", personId: null }], 1)).toBe("Robin & Sam");
     expect(otherUsersLabel([users[0]!], 1)).toBeNull();
     expect(removeConfirmText("Robin")).toBe("Robin will see that you no longer want this.");
-    expect(emptyWishlistText("Robin")).toBe("Add things you'd love. Robin sees them; you'll never see if they were bought.");
+    expect(emptyWishlistText("Robin")).toBe("Add things you'd love. Robin sees them. You won't see if they were bought until after the holiday.");
     expect(emptyWishlistText("Robin & Sam")).toContain("Robin & Sam see them");
     expect(emptyWishlistText(null)).toContain("Your family sees them");
   });

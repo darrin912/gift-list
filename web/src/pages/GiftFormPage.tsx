@@ -282,7 +282,7 @@ function GiftForm({ gift, onDone }: { gift: Gift | undefined; onDone: () => void
             <p className="mt-1.5 text-[14px] leading-snug text-ink">
               {gift.withdrawnAt
                 ? `${wishOwner ?? "They"} took this off their list. If it's already bought, you might return it.`
-                : `${wishOwner ? `${possessive(wishOwner)} own idea` : "Their own idea"}. They never see what you do with it.`}
+                : `${wishOwner ? `${possessive(wishOwner)} own idea` : "Their own idea"}. They won't see what you do with it until after the holiday.`}
             </p>
           </div>
         )}

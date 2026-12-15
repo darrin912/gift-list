@@ -37,7 +37,7 @@ export function originalTitleNote(ownerName: string | null, originalTitle: strin
 
 /** Phase 5: the gift form's wish-mode banner (and Ideas quick-add for yourself). */
 export function wishModeBanner(others: string | null): string {
-  return `This goes on your wishlist. ${others ?? "Your partner"} can see it; you'll never see whether it's bought.`;
+  return `This goes on your wishlist. ${others ?? "Your partner"} can see it. You won't see whether it's bought until after the holiday.`;
 }
 
 /** The other signed-in users' names ("Stephanie", "Stephanie & Sam"), or null if there are none yet. */
@@ -54,7 +54,7 @@ export function removeConfirmText(others: string | null): string {
 
 export function emptyWishlistText(others: string | null): string {
   const who = others ?? "Your family";
-  return `Add things you'd love. ${who} ${who.includes("&") ? "see" : "sees"} them; you'll never see if they were bought.`;
+  return `Add things you'd love. ${who} ${who.includes("&") ? "see" : "sees"} them. You won't see if they were bought until after the holiday.`;
 }
 
 /** Creating a gift for yourself alone: the form switches to wish mode (phase 5). */

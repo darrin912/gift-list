@@ -42,7 +42,7 @@ export default function ListsPage() {
           icon={IconHeart}
           tone="var(--berry)"
           title="My wishlist"
-          body={`Things you'd love. ${others ?? "Your family"} ${others?.includes("&") ? "see" : "sees"} them; you never see if they're bought.`}
+          body={`Things you'd love. ${others ?? "Your family"} ${others?.includes("&") ? "see" : "sees"} them. You won't see if they're bought until after the holiday.`}
           stat={wishes.data ? (wishes.data.length ? `${wishes.data.length} on your list` : "Nothing yet") : null}
         />
         <Tile to="/lists/shopping" icon={IconCart} tone="var(--st-planned)" title="Shopping list" body="Planned gifts, grouped by store." stat={ready ? (toBuy ? `${toBuy} to buy` : "All bought") : null} />
