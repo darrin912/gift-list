@@ -31,6 +31,7 @@ export default function SettingsPage() {
           <Budgets />
         </div>
         <div className="space-y-6">
+          <InstallApp />
           <Theme />
           <ExportCsv />
           <ImportCsv />
@@ -843,5 +844,39 @@ function ImportPreviewTable({ result }: { result: ImportResult }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+
+function InstallApp() {
+  const [evt, setEvt] = useState<InstallEvent | null>(null);
+  const standalone =
+    typeof window !== "undefined" &&
+    (window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true);
+  const ios = typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setEvt(e as InstallEvent);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
+
+  if (standalone) return null;
+  return (
+    <Section id="install" title="Install the app" sub="Add Gifts to your home screen so it opens full-screen like an app.">
+      {evt ? (
+        <button type="button" className="btn-quiet w-full" onClick={() => void evt.prompt().then(() => setEvt(null))}>
+          Install on this device
+        </button>
+      ) : ios ? (
+        <p className="text-[15px] text-muted">In Safari, tap the Share button, then “Add to Home Screen”.</p>
+      ) : (
+        <p className="text-[15px] text-muted">Use your browser’s menu and choose “Install app” or “Add to Home screen”.</p>
+      )}
+    </Section>
   );
 }
