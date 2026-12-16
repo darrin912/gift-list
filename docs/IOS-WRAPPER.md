@@ -1,8 +1,9 @@
 # iOS app wrapper (Capacitor)
 
-Status: scaffolded, **not built**. The sandbox is Linux with Node 22, and Capacitor 9's CLI needs
-Node >= 24 plus macOS tooling, so `ios/` is generated on Darrin's Mac. Nothing here can ship to
-TestFlight or the App Store until the SandFire Apple developer org account (D-U-N-S pending) exists.
+Status: `web/ios` generated and run in the iOS Simulator against a local Worker (2026-12-15):
+sign-in, still signed in after reopening, Visit opening Safari, and log out all worked. Not yet run
+on a real device. Nothing here can ship to TestFlight or the App Store until the SandFire Apple
+developer org account (D-U-N-S pending) exists.
 
 ## Why Capacitor
 - Reuses the React app as-is (one codebase for web and app).
@@ -26,11 +27,14 @@ Needs Node >= 24, Xcode, and (for signing) the Apple Team.
 ```
 cd web
 npm ci
-npx cap add ios          # generates web/ios; commit it
+# web/ios is committed; `npx cap add ios` is not needed again
 npm run cap:sync         # build:native + cap sync ios
 npx cap open ios         # opens Xcode: set Team, run on a device or simulator
 ```
 After web changes: `npm run cap:sync` and rebuild in Xcode.
+
+If the checkout is on an exFAT drive, macOS adds `._*` files that can break builds and git. Delete
+them from the repo root with `find . -name '._*' -delete` before building.
 
 ## Check on a device
 1. Sign in with email and password.

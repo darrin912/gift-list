@@ -6,7 +6,7 @@ For the sandfire-studio registry.
 - **Repo:** github.com/darrin912/gift-list (personal account; move to SandFire-designs is undecided)
 - **Live:** https://gifts.nielsonlife.com (Cloudflare zone nielsonlife.com)
 - **Proposed bundle ID:** com.sandfire.gifttracker
-- **Status:** web app complete (Phases 1-5, deployed). PWA added (manifest, service worker, install hint). Token login (`/api/auth/token`, bearer auth, CORS for `capacitor://localhost`) built and tested. Capacitor config scaffolded; the `ios/` project is generated on the Mac (see docs/IOS-WRAPPER.md).
+- **Status:** web app complete (Phases 1-5, deployed). PWA added (manifest, service worker, install hint). Token login (`/api/auth/token`, bearer auth, CORS for `capacitor://localhost`) built and tested. Capacitor iOS project (`web/ios`) generated and checked in the simulator; no device or TestFlight build yet (see docs/IOS-WRAPPER.md).
 
 ## Stack and services
 - Cloudflare Workers + D1, Hono, Drizzle, zod; React + Vite + Tailwind frontend.
