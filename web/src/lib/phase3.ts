@@ -1,3 +1,4 @@
+import { IS_NATIVE } from "../native";
 // Pure helpers for Phase 3 part A: "given before" hints, birthdays, the name draw,
 // season grouping, price watch, and passkeys. All tested in phase3.test.ts.
 import type { DrawPair, Gift, Person, Season, SimilarGift } from "../api";
@@ -204,7 +205,8 @@ export function defaultDeviceName(ua: string): string {
   return "This device";
 }
 
-export const supportsPasskeys = () => typeof window !== "undefined" && typeof window.PublicKeyCredential !== "undefined";
+// Passkeys need the site's own origin; the app wrapper signs in with email + password for now.
+export const supportsPasskeys = () => !IS_NATIVE && typeof window !== "undefined" && typeof window.PublicKeyCredential !== "undefined";
 
 /** Turns WebAuthn and API failures into something a person can act on. quiet = the user cancelled (say nothing loud). */
 export function passkeyError(e: unknown, mode: "login" | "register"): { message: string; quiet: boolean } {

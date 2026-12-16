@@ -1,3 +1,4 @@
+import { IS_NATIVE } from "../native";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -629,6 +630,7 @@ function Theme() {
 }
 
 function ExportCsv() {
+  if (IS_NATIVE) return null; // file downloads need the website
   const { season } = useSeason();
   const [picked, setScope] = useState<"season" | "all" | null>(null);
   const scope = picked ?? (season ? "season" : "all");
@@ -865,7 +867,7 @@ function InstallApp() {
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
 
-  if (standalone) return null;
+  if (standalone || IS_NATIVE) return null;
   return (
     <Section id="install" title="Install the app" sub="Add Gifts to your home screen so it opens full-screen like an app.">
       {evt ? (

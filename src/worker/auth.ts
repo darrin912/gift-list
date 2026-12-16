@@ -38,7 +38,11 @@ function clientIp(req: Request): string {
 
 /** Requires a valid session on every request it guards; sets c.var.user and refreshes the session. */
 export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const token = getCookie(c, SESSION_COOKIE);
+  // Cookie wins if both are sent. The app wrapper has no cookie and sends a Bearer token instead.
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  const bearer = /^Bearer\s+([A-Za-z0-9_-]{20,200})$/.exec(c.req.header("Authorization") ?? "")?.[1];
+  const token = cookieToken ?? bearer;
+  const viaCookie = cookieToken !== undefined;
   if (!token) fail(401, "Not signed in");
   const db = c.var.db;
   const id = await sha256Hex(token);
@@ -53,7 +57,7 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
   const expiresAt = Date.parse(row.session.expiresAt);
   if (!(expiresAt > now)) {
     await db.delete(sessions).where(eq(sessions.id, id));
-    deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
+    if (viaCookie) deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
     fail(401, "Session expired");
   }
   if (expiresAt - now < SESSION_REFRESH_BELOW_MS) {
@@ -61,7 +65,7 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
       .update(sessions)
       .set({ expiresAt: new Date(now + SESSION_TTL_MS).toISOString() })
       .where(eq(sessions.id, id));
-    setCookie(c, SESSION_COOKIE, token, cookieOptions);
+    if (viaCookie) setCookie(c, SESSION_COOKIE, token, cookieOptions);
   }
   c.set("user", toApiUser(row.user));
   c.set("sessionId", id);
@@ -99,21 +103,30 @@ export async function recordLoginFailure(c: Context<AppEnv>, keys: string[], now
 }
 
 /** Clears the failure counters, creates a session and sets the cookie (shared by password and passkey login). */
-export async function startSession(c: Context<AppEnv>, user: UserRow, keys: string[], now = Date.now()): Promise<void> {
+export async function startSession(
+  c: Context<AppEnv>,
+  user: UserRow,
+  keys: string[],
+  now = Date.now(),
+  opts: { cookie?: boolean } = {},
+): Promise<{ token: string; expiresAt: string }> {
   const db = c.var.db;
   await db.delete(loginAttempts).where(inArray(loginAttempts.key, keys));
   const { token, id } = await newSessionToken();
+  const expiresAt = new Date(now + SESSION_TTL_MS).toISOString();
   await db.insert(sessions).values({
     id,
     userId: user.id,
-    expiresAt: new Date(now + SESSION_TTL_MS).toISOString(),
+    expiresAt,
     createdAt: new Date(now).toISOString(),
     userAgent: c.req.header("User-Agent")?.slice(0, 500) ?? null,
   });
-  setCookie(c, SESSION_COOKIE, token, cookieOptions);
+  if (opts.cookie !== false) setCookie(c, SESSION_COOKIE, token, cookieOptions);
+  return { token, expiresAt };
 }
 
-authRoutes.post("/login", async (c) => {
+/** Shared by cookie login and app token login: rate limit, constant-ish timing, returns the user or 401s. */
+async function checkPasswordLogin(c: Context<AppEnv>): Promise<{ user: UserRow; keys: string[]; now: number }> {
   const { email, password } = await parseJson(c, loginBody);
   const db = c.var.db;
   const now = Date.now();
@@ -139,8 +152,23 @@ authRoutes.post("/login", async (c) => {
     fail(401, "Incorrect email or password");
   }
 
+  return { user, keys, now };
+}
+
+authRoutes.post("/login", async (c) => {
+  const { user, keys, now } = await checkPasswordLogin(c);
   await startSession(c, user, keys, now);
   return c.json({ user: toApiUser(user) });
+});
+
+/**
+ * App-wrapper login: same checks as /login, but the session comes back as a bearer token and no
+ * cookie is set. Kept separate from /login so the web app's HttpOnly session is never readable by JS.
+ */
+authRoutes.post("/token", async (c) => {
+  const { user, keys, now } = await checkPasswordLogin(c);
+  const { token, expiresAt } = await startSession(c, user, keys, now, { cookie: false });
+  return c.json({ user: toApiUser(user), token, expiresAt });
 });
 
 /** Routes below require a session (the middleware is applied by the parent app). */

@@ -17,6 +17,7 @@ Private gift tracker for one family. Live at https://gifts.nielsonlife.com.
 - Wishlist owner view is built only from the owner's own `wishes` rows. Edits by others must not change it.
 - Money is integer cents.
 - Every query checks the signed-in user; no destructive endpoint without an ownership check.
+- Two auth paths share one `sessions` table: cookie (`/auth/login`, web) and bearer (`/auth/token`, app). Never put a token in the cookie login response. CORS is allowed only for `APP_ORIGINS`.
 - The service worker must never cache or intercept `/api/*`.
 - No secrets, real emails or passwords in the repo. Users are created with `scripts/create-user.mjs`.
 - Contracts live in `docs/API.md`; update it when endpoints change.

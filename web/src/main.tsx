@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import { ApiError } from "./api";
 import App from "./App";
+import { IS_NATIVE } from "./native";
 import "./index.css";
 
 const queryClient = new QueryClient({
@@ -28,7 +29,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
 );
 
 // Offline-capable app shell (never caches /api; see public/sw.js).
-if ("serviceWorker" in navigator && import.meta.env.PROD) {
+if ("serviceWorker" in navigator && import.meta.env.PROD && !IS_NATIVE) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });

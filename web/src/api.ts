@@ -1,6 +1,7 @@
 // Typed client for the Phase 1–4 API. See docs/API.md (the binding contract).
 // Money is always integer cents. Dates are YYYY-MM-DD strings.
 
+import { API_BASE, IS_NATIVE, clearToken, getToken, setToken } from "./native";
 export type PersonKind = "parent" | "kid" | "other";
 export type SeasonKind = "christmas" | "birthday" | "anniversary" | "other";
 export type GiftCategory = "main" | "stocking" | "experience" | "clothing" | "book" | "other";
@@ -329,10 +330,17 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // The app wrapper authenticates with a bearer token; the website uses its HttpOnly cookie.
+  if (IS_NATIVE) {
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}/api${path}`, {
     method,
-    credentials: "same-origin",
-    headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
+    credentials: IS_NATIVE ? "omit" : "same-origin",
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let data: unknown = null;
@@ -349,7 +357,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
         ? (data as { error: string }).error
         : `Request failed (${res.status})`;
-    if (res.status === 401 && path !== "/auth/login" && !path.startsWith("/auth/passkey/login")) onUnauthorized?.();
+    if (res.status === 401 && IS_NATIVE && path !== "/auth/token") clearToken();
+    if (res.status === 401 && path !== "/auth/login" && path !== "/auth/token" && !path.startsWith("/auth/passkey/login")) onUnauthorized?.();
     throw new ApiError(res.status, message);
   }
   return data as T;
@@ -385,8 +394,16 @@ export function giftQueryString(f: GiftFilters): string {
 export const api = {
   auth: {
     login: (email: string, password: string) =>
-      request<{ user: User }>("POST", "/auth/login", { email, password }).then((r) => r.user),
-    logout: () => request<{ ok: true }>("POST", "/auth/logout"),
+      IS_NATIVE
+        ? request<{ user: User; token: string }>("POST", "/auth/token", { email, password }).then((r) => {
+            setToken(r.token);
+            return r.user;
+          })
+        : request<{ user: User }>("POST", "/auth/login", { email, password }).then((r) => r.user),
+    logout: () =>
+      request<{ ok: true }>("POST", "/auth/logout").finally(() => {
+        if (IS_NATIVE) clearToken();
+      }),
     me: () => request<{ user: User }>("GET", "/auth/me").then((r) => r.user),
     changePassword: (currentPassword: string, newPassword: string) =>
       request<{ ok: true }>("POST", "/auth/password", { currentPassword, newPassword }),

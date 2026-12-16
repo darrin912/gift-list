@@ -8,9 +8,13 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:native": "VITE_NATIVE=1 VITE_API_BASE=https://gifts.nielsonlife.com tsc -b && VITE_NATIVE=1 VITE_API_BASE=https://gifts.nielsonlife.com vite build --mode native --outDir dist-native",
+    "cap:sync": "npm run build:native && cap sync ios"
   },
   "dependencies": {
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0",
     "@fontsource-variable/bricolage-grotesque": "5.1.1",
     "@simplewebauthn/browser": "14.0.0",
     "@tanstack/react-query": "5.62.8",
@@ -19,6 +23,7 @@
     "react-router-dom": "6.30.6"
   },
   "devDependencies": {
+    "@capacitor/cli": "9.2.0",
     "@types/react": "18.3.18",
     "@types/react-dom": "18.3.5",
     "@vitejs/plugin-react": "4.3.4",

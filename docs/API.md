@@ -358,3 +358,10 @@ The user's rule: **adding an idea for yourself and adding to your wishlist are t
 - `POST /gifts/:id/private-copy`: 404 if the gift is hidden from you, 400 if it isn't someone else's wish (including a copy), 409 if already covered. The copy's activity row is logged with no season so it stays hidden from the wish's owner.
 - Covered wishes are also left out of `GET /dashboard` for the viewer who covered them (the copy counts instead). They're never left out for the wish's owner.
 - Migration 0008 also sets `wished = 1` on the gifts it backfills, so other users see them tagged like any other wish.
+
+## App wrapper auth (token login)
+
+- `POST /api/auth/token` `{ email, password }` -> `{ user, token, expiresAt }`. Same checks and rate limit as `/auth/login`; sets **no cookie**. Send `Authorization: Bearer <token>` on later requests. A cookie wins if both are sent.
+- `POST /api/auth/login` is unchanged and never returns a token.
+- Logout and password change work on tokens as on cookies (they act on the session id).
+- CORS: only `capacitor://localhost` (exact match, no credentials). Preflights return 204 before auth; error responses carry the CORS headers.

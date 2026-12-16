@@ -16,8 +16,32 @@ import { wishlistRoutes } from "./routes/wishlist";
 import { todayUtc } from "./rules";
 import type { AppEnv } from "./types";
 
+/**
+ * Origins allowed to call the API cross-origin: the Capacitor app wrapper only (exact match, never
+ * reflected). The app authenticates with a bearer token, so no credentials/cookies are allowed.
+ */
+export const APP_ORIGINS = ["capacitor://localhost"];
+
 export function createApi() {
   const api = new Hono<AppEnv>();
+
+  // CORS first: preflights (OPTIONS) must be answered before the session check, and the headers are
+  // set before `next()` so error responses (401/429/500) carry them too.
+  api.use("*", async (c, next) => {
+    const origin = c.req.header("Origin");
+    if (origin && APP_ORIGINS.includes(origin)) {
+      c.header("Access-Control-Allow-Origin", origin);
+      c.header("Vary", "Origin");
+      if (c.req.method === "OPTIONS") {
+        c.header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
+        c.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept");
+        c.header("Access-Control-Max-Age", "600");
+        c.header("Cache-Control", "no-store");
+        return c.body(null, 204);
+      }
+    }
+    await next();
+  });
 
   api.use("*", async (c, next) => {
     c.set("db", drizzle(c.env.DB, { schema }));
